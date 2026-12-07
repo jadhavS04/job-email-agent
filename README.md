@@ -1,91 +1,79 @@
 # Job Email Agent
 
-Turn job-post screenshots (or pasted text) into tailored application emails, review them in a
-browser, then send them one by one from your Gmail, slowly and with a daily cap.
+A screenshot-first job application workspace. Upload multiple job-post screenshots; the backend stores each file, queues it independently, extracts structured job information with a vision model, and generates a truthful email draft using your candidate profile.
 
-```
-screenshots / text -> queue (SQLite) -> read post (Claude) -> write email (Claude)
-                   -> validate (plain code) -> YOU review + approve -> rate-limited send (Gmail API)
-```
+## Current MVP
 
-Needs: Python 3.10+, Node 18+, an Anthropic API key, and (for real sending) a Google Cloud OAuth client.
+- Multi-file screenshot upload (PNG, JPG, WEBP; 12 MB/file)
+- SQLite-backed screenshot inbox with duplicate-file detection
+- Individual processing lifecycle and status tracking
+- Anthropic vision extraction (model configured by you)
+- Email draft generation grounded in `profile.md`
+- Dashboard for queue status and draft inspection
+- Autopilot preference control, with live delivery deliberately disabled in this first build
 
-## 1. Setup
+## Requirements
 
-```bash
-# backend (from this folder)
-python -m venv venv
-source venv/bin/activate            # Windows: venv\Scripts\activate
+Python 3.10+. An Anthropic API key and a model identifier available to your account are required for AI processing. No API key is needed to start the dashboard and test uploads, but processing will show a configuration error until credentials are set.
+
+## Run locally (Windows PowerShell)
+
+```powershell
+py -m venv .venv
+.\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
-cp .env.example .env                # then put your ANTHROPIC_API_KEY in .env
-
-# frontend
-cd frontend && npm install && cd ..
+Copy-Item .env.example .env
+# Edit .env and set ANTHROPIC_API_KEY and CLAUDE_MODEL
+uvicorn backend.main:app --reload
 ```
 
-Then:
-1. Open `profile.md` and replace every `<<FILL IN ...>>` line with real facts (the writer may only use what is in this file).
-2. Put your resume PDF(s) in `resumes/` (for example an AI version and a data version).
+Open http://127.0.0.1:8000. Upload multiple screenshots from the Screenshot Inbox.
 
-## 2. Run
-
-Terminal 1 (backend): `uvicorn backend.main:app --reload`
-Terminal 2 (UI): `cd frontend && npm run dev` then open http://localhost:5173
-
-Flow in the UI: drop screenshots -> **Draft emails** -> open each row, compare the **To** address with the
-screenshot -> **Approve** -> **Send approved**.
-
-`DRY_RUN=true` (the default) means "send" only simulates and marks rows "Test run done". Set
-`DRY_RUN=false` in `.env` and restart the backend when you are ready to send for real.
-
-## 3. Gmail setup (only needed for real sending and "Save to Gmail Drafts")
-
-1. Go to console.cloud.google.com, create a project, and enable the **Gmail API**.
-2. OAuth consent screen: choose External, fill the basics, and add your own Gmail address under **Test users**.
-3. Credentials -> Create credentials -> OAuth client ID -> **Desktop app**. Download the JSON.
-4. Save it in this folder as `credentials.json`.
-5. Run `python -m backend.cli auth`. A browser opens; approve access. `token.json` is created.
-   (Apps in testing mode may need this login repeated after about a week.)
-
-The app asks only for the `gmail.compose` permission: it can create drafts and send, not read your inbox.
-Start by testing with a second Gmail address of your own as the "recruiter".
-
-## 4. Command line (same workflow without the UI)
+## Run locally (macOS/Linux)
 
 ```bash
-python -m backend.cli ingest test_posts/sample_posts.txt   # or a folder of screenshots
-python -m backend.cli process
-python -m backend.cli list
-python -m backend.cli approve --all
-python -m backend.cli send
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+cp .env.example .env
+# Edit .env
+uvicorn backend.main:app --reload
 ```
 
-## 5. Tests
+## Candidate profile
 
-```bash
-pip install -r requirements-dev.txt
-pytest
-```
-The tests replace Claude and Gmail with fakes, so they need no key and no network.
+Update `profile.md` with accurate candidate details. The email writer is instructed not to invent qualifications. Placeholders should be replaced before using generated drafts.
 
-## 6. Project map
+## Processing statuses
 
-| File | Step | Job |
-|---|---|---|
-| `backend/extractor.py` | 1 + 3 | text or screenshot -> `JobInfo` (tool use forces structured output) |
-| `backend/writer.py` | 2 | `JobInfo` + `profile.md` -> subject, body, resume choice |
-| `backend/gmail_client.py` | 4 | build the email with attachment, create draft, send |
-| `backend/validator.py` | 5 | placeholder, subject, company, length, resume, email checks |
-| `backend/db.py` | 6 | SQLite queue, statuses, atomic `claim`, crash recovery |
-| `backend/pipeline.py` | 6 | ingest + the bulk loop with per-item error isolation |
-| `backend/sender.py` | 7 | send approved items with delay and daily cap |
-| `backend/main.py` | 7 | FastAPI endpoints used by the UI |
-| `frontend/src/App.jsx` | 7 | review screen: screenshot next to the email, approve, send |
-| `backend/cli.py` | | command-line version |
+`QUEUED → EXTRACTING → GENERATING → READY`
 
-## 7. Known limits
+Other terminal states: `DUPLICATE`, `NEEDS_REVIEW`, `SKIPPED`, `FAILED`.
 
-- One job per screenshot. A screenshot with several jobs is not split.
-- Email addresses read from images can contain a misread character. That is why nothing is sent without your review.
-- Posts that say "apply on our website only" are skipped (no email to send to).
-- Gmail can restrict accounts that send many similar emails quickly. Keep the delay and daily limit.
+Unclear recruiter addresses are not guessed. Website-only applications are marked skipped rather than being represented as completed.
+
+## Important delivery limitation
+
+This initial production-upgrade branch does **not** send real email. The Autopilot switch records a preference only. Gmail OAuth, account-level authorization, duplicate-job checks, per-plan quotas, recipient validation, daily caps, idempotent delivery and a kill switch must be implemented and tested before enabling automatic delivery. Keep real sending disabled while validating the extraction and drafts.
+
+## Privacy
+
+Uploads and the SQLite database are stored locally under `data/`, which is gitignored. Never commit `.env`, Google credentials, OAuth tokens, candidate resumes or job screenshots. In a multi-user deployment, replace local storage with private per-user object storage and enforce ownership checks on every API route.
+
+## API
+
+- `GET /api/health`
+- `POST /api/screenshots` (multipart field: `files`, repeatable)
+- `GET /api/jobs`
+- `GET /api/jobs/{job_id}`
+- `POST /api/jobs/{job_id}/retry`
+- `GET /api/automation`
+- `POST /api/automation` (form field: `enabled`)
+
+## Roadmap
+
+1. Complete screenshot extraction and queue tests.
+2. Add resume profiles and deterministic job/resume matching.
+3. Implement Gmail OAuth and guarded delivery with explicit account policy.
+4. Add multi-user authentication, PostgreSQL, private object storage and background workers.
+5. Add subscription enforcement, Razorpay webhooks, marketing website and deployment.
