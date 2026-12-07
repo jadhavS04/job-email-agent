@@ -17,7 +17,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f8fafc;padding:12px;
 </style></head><body>
 <header><strong>✦ Job Email Agent</strong><span>Screenshot → Job intelligence → Application draft</span></header>
 <main class="wrap">
-<section class="hero"><div><h1>Your job application workspace</h1><div class="muted">Upload a batch of job-post screenshots. Each screenshot is processed independently.</div></div><span class="pill">MVP · Dry run</span></section>
+<section class="hero"><div><h1>Your job application workspace</h1><div class="muted">Upload a batch of job-post screenshots. Each screenshot is processed independently.</div></div><span class="pill" id="modelBadge">Google Gemini · Dry run</span></section>
 <section class="panel"><div class="stats">
 <div class="stat"><b id="total">0</b><span class="muted">Screenshots</span></div><div class="stat"><b id="queued">0</b><span class="muted">Queued</span></div><div class="stat"><b id="ready">0</b><span class="muted">Drafts ready</span></div><div class="stat"><b id="failed">0</b><span class="muted">Need attention</span></div>
 </div></section>
@@ -37,5 +37,5 @@ function esc(s){return String(s||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&l
 $('uploadForm').addEventListener('submit',async e=>{e.preventDefault();const files=$('files').files;if(!files.length)return;const f=new FormData();for(const file of files)f.append('files',file);$('uploadMsg').textContent='Uploading…';const r=await fetch('/api/screenshots',{method:'POST',body:f});const d=await r.json();$('uploadMsg').textContent=r.ok?'Uploaded '+d.uploaded+' screenshot(s). Processing started.':(d.detail||'Upload failed');$('files').value='';refresh()});
 $('autopilot').addEventListener('change',async e=>{const f=new FormData();f.append('enabled',String(e.target.checked));const r=await fetch('/api/automation',{method:'POST',body:f});const d=await r.json();$('automationMsg').textContent=d.message||''});
 async function loadAutomation(){const r=await fetch('/api/automation');const d=await r.json();$('autopilot').checked=d.enabled;$('automationMsg').textContent=d.note}
-refresh();loadAutomation();setInterval(refresh,5000);
+fetch('/api/model').then(r=>r.json()).then(m=>{ $('modelBadge').textContent=m.provider+' · '+m.model+' · '+m.plan; }).catch(()=>{});refresh();loadAutomation();setInterval(refresh,5000);
 </script></body></html>
