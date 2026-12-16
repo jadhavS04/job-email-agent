@@ -525,7 +525,13 @@ async def upload_screenshots(
     user_upload_dir = config.UPLOADS_DIR / user["id"]
     user_upload_dir.mkdir(parents=True, exist_ok=True)
 
-    for file in files:
+    for idx, file in enumerate(files):
+        if idx >= plan.max_batch_upload:
+            skipped.append({
+                "filename": file.filename,
+                "reason": f"Batch limit reached ({plan.max_batch_upload} files per upload on {plan.name}).",
+            })
+            continue
         content = await file.read()
         try:
             ext, _ = security.validate_image_upload(file.filename, content)
@@ -551,19 +557,26 @@ async def upload_screenshots(
                 "existing_job_id": existing["id"],
             })
             continue
+
+        target_job_id = existing["id"] if (existing and existing["status"] in {"FAILED", "SKIPPED"}) else str(uuid.uuid4())
+        try:
+            billing.reserve_ai_credit(user["id"], target_job_id, reason="extract")
+        except HTTPException as exc:
+            skipped.append({"filename": file.filename, "reason": exc.detail})
+            continue
+
         if existing and existing["status"] in {"FAILED", "SKIPPED"}:
             # Reuse existing job record instead of creating a duplicate row on retry
             now_iso = db.iso_now()
             with db.connect() as con:
-                con.execute("UPDATE jobs SET extraction_status='QUEUED', status='QUEUED', error='', updated_at=? WHERE id=?", (now_iso, existing["id"]))
-                con.execute("UPDATE applications SET status='QUEUED', error='', email_tone=?, updated_at=? WHERE job_id=? AND user_id=?", (selected_tone, now_iso, existing["id"], user["id"]))
-            accepted.append({"id": existing["id"], "filename": file.filename, "status": "QUEUED", "retried": True})
-            background.add_task(ai_router.process_job_pipeline, existing["id"], user["id"], resume_id, selected_tone)
+                con.execute("UPDATE jobs SET extraction_status='QUEUED', status='QUEUED', error='', updated_at=? WHERE id=?", (now_iso, target_job_id))
+                con.execute("UPDATE applications SET status='QUEUED', error='', email_tone=?, updated_at=? WHERE job_id=? AND user_id=?", (selected_tone, now_iso, target_job_id, user["id"]))
+            accepted.append({"id": target_job_id, "filename": file.filename, "status": "QUEUED", "retried": True})
+            background.add_task(ai_router.process_job_pipeline, target_job_id, user["id"], resume_id, selected_tone)
             continue
 
-        job_id = str(uuid.uuid4())
         app_id = str(uuid.uuid4())
-        dest = user_upload_dir / f"{job_id}{ext}"
+        dest = user_upload_dir / f"{target_job_id}{ext}"
         dest.write_bytes(content)
         now_iso = db.iso_now()
 
@@ -573,17 +586,17 @@ async def upload_screenshots(
                 INSERT INTO jobs(id, user_id, filename, image_path, sha256, source, extraction_status, status, created_at, updated_at)
                 VALUES(?,?,?,?,?,'screenshot','QUEUED','QUEUED',?,?)
                 """,
-                (job_id, user["id"], Path(file.filename or dest.name).name[:180], str(dest), digest, now_iso, now_iso),
+                (target_job_id, user["id"], Path(file.filename or dest.name).name[:180], str(dest), digest, now_iso, now_iso),
             )
             con.execute(
                 """
                 INSERT INTO applications(id, user_id, job_id, resume_id, email_tone, status, created_at, updated_at)
                 VALUES(?,?,?,?,?,'QUEUED',?,?)
                 """,
-                (app_id, user["id"], job_id, resume_id, selected_tone, now_iso, now_iso),
+                (app_id, user["id"], target_job_id, resume_id, selected_tone, now_iso, now_iso),
             )
-        accepted.append({"id": job_id, "filename": file.filename, "status": "QUEUED"})
-        background.add_task(ai_router.process_job_pipeline, job_id, user["id"], resume_id, selected_tone)
+        accepted.append({"id": target_job_id, "filename": file.filename, "status": "QUEUED"})
+        background.add_task(ai_router.process_job_pipeline, target_job_id, user["id"], resume_id, selected_tone)
 
     if not accepted and not skipped:
         raise HTTPException(400, "No files received.")
@@ -821,7 +834,7 @@ def redraft_job(
     payload: RedraftPayload,
     user: dict[str, Any] = Depends(security.get_current_user),
 ) -> dict[str, Any]:
-    plan = billing.enforce_processing_quota(user["id"])
+    plan = billing.reserve_ai_credit(user["id"], job_id, reason="redraft")
     with db.connect() as con:
         row = con.execute(
             """
@@ -897,7 +910,6 @@ def retry_job(
     background: BackgroundTasks,
     user: dict[str, Any] = Depends(security.get_current_user),
 ) -> dict[str, str]:
-    billing.enforce_processing_quota(user["id"])
     with db.connect() as con:
         row = con.execute(
             "SELECT a.status, a.resume_id, a.email_tone FROM applications a WHERE a.job_id=? AND a.user_id=?",
@@ -907,6 +919,8 @@ def retry_job(
             raise HTTPException(404, "Application not found.")
         if row["status"] in {"SENT", "SENDING", "DELIVERY_UNCERTAIN"}:
             raise HTTPException(409, f"Cannot re-process an application in {row['status']} state.")
+    billing.reserve_ai_credit(user["id"], job_id, reason="retry")
+    with db.connect() as con:
         now_iso = db.iso_now()
         con.execute("UPDATE jobs SET extraction_status='QUEUED', status='QUEUED', error='', updated_at=? WHERE id=?", (now_iso, job_id))
         con.execute("UPDATE applications SET status='QUEUED', error='', updated_at=? WHERE job_id=? AND user_id=?", (now_iso, job_id, user["id"]))

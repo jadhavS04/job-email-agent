@@ -207,6 +207,26 @@ def compute_skill_match(required_skills: list[str], description: str, candidate_
     return max(0, min(100, score)), matched[:20], missing[:20]
 
 
+def _prepare_image_bytes(image_path: Path, mime: str) -> tuple[bytes, str]:
+    """Shrink oversized screenshots (max 1600px edge) to minimize Gemini Vision token burn."""
+    from PIL import Image
+    import io
+
+    raw = image_path.read_bytes()
+    try:
+        with Image.open(io.BytesIO(raw)) as img:
+            w, h = img.size
+            if max(w, h) <= 1600:
+                return raw, mime
+            scale = 1600.0 / max(w, h)
+            resized = img.convert("RGB").resize((round(w * scale), round(h * scale)), Image.LANCZOS)
+            buf = io.BytesIO()
+            resized.save(buf, format="JPEG", quality=88)
+            return buf.getvalue(), "image/jpeg"
+    except Exception:
+        return raw, mime
+
+
 def analyze_image(user_id: str, job_id: str, plan_id: str, image_path: Path) -> dict[str, Any]:
     from google.genai import types
 
@@ -228,7 +248,8 @@ Never guess or invent an email. Return an empty string if none is visible.
 Preserve experience and fresher eligibility requirements in description.
 Use an empty array for required_skills if none are visible.
 """
-    image_part = types.Part.from_bytes(data=image_path.read_bytes(), mime_type=mime)
+    img_bytes, out_mime = _prepare_image_bytes(image_path, mime)
+    image_part = types.Part.from_bytes(data=img_bytes, mime_type=out_mime)
     return _generate_with_router(user_id, job_id, "extract", plan_id, [image_part, prompt])
 
 

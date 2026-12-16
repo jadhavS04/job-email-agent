@@ -486,6 +486,8 @@ function WorkspaceView({ jobs, usage, resumes, profile, onUploaded, onOpenTracke
 
   const dailyPct = usage?.daily_limit ? Math.min(100, Math.round((usage.daily_used / usage.daily_limit) * 100)) : 0;
   const monthlyPct = usage?.monthly_limit ? Math.min(100, Math.round((usage.monthly_used / usage.monthly_limit) * 100)) : 0;
+  const dailyAiPct = usage?.daily_ai_limit ? Math.min(100, Math.round((usage.daily_ai_used / usage.daily_ai_limit) * 100)) : 0;
+  const monthlyAiPct = usage?.monthly_ai_limit ? Math.min(100, Math.round((usage.monthly_ai_used / usage.monthly_ai_limit) * 100)) : 0;
 
   return (
     <>
@@ -613,6 +615,30 @@ function WorkspaceView({ jobs, usage, resumes, profile, onUploaded, onOpenTracke
             </div>
             <div className="progress-track">
               <div className="progress-fill" style={{ width: `${monthlyPct}%` }} />
+            </div>
+          </div>
+
+          <div style={{ marginBottom: 14 }}>
+            <div style={{ display: "flex", justifyContent: "space-between", fontSize: 13 }}>
+              <span>Daily AI extraction credits</span>
+              <strong>
+                {usage?.daily_ai_used ?? 0} / {usage?.daily_ai_limit ?? 5}
+              </strong>
+            </div>
+            <div className="progress-track">
+              <div className="progress-fill" style={{ width: `${dailyAiPct}%` }} />
+            </div>
+          </div>
+
+          <div style={{ marginBottom: 14 }}>
+            <div style={{ display: "flex", justifyContent: "space-between", fontSize: 13 }}>
+              <span>Period AI extraction credits</span>
+              <strong>
+                {usage?.monthly_ai_used ?? 0} / {usage?.monthly_ai_limit ?? 50}
+              </strong>
+            </div>
+            <div className="progress-track">
+              <div className="progress-fill" style={{ width: `${monthlyAiPct}%` }} />
             </div>
           </div>
 
@@ -1452,8 +1478,8 @@ function BillingView({ plans, usage, history, onRefresh, notify }) {
               </div>
               <div className="plan-price">{p.billing_label}</div>
               <ul className="plan-features">
-                <li>✓ {p.daily} emails / day</li>
-                <li>✓ {p.monthly} emails / {p.duration_days === 7 ? "pass" : "month"}</li>
+                <li>✓ {p.daily_ai_limit} AI extractions / day ({p.monthly_ai_limit} / {p.duration_days === 7 ? "pass" : "month"})</li>
+                <li>✓ {p.daily} emails / day ({p.monthly} / {p.duration_days === 7 ? "pass" : "month"})</li>
                 <li>✓ {p.resume_limit ?? "Unlimited"} PDF resume(s)</li>
                 <li>✓ Tones: {p.allowed_tones.join(", ")}</li>
                 <li>✓ Model tier: {p.model_tier}</li>
