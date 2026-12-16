@@ -102,8 +102,6 @@ CREATE TABLE IF NOT EXISTS jobs (
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
-CREATE INDEX IF NOT EXISTS idx_jobs_user_created ON jobs(user_id, created_at DESC);
-CREATE INDEX IF NOT EXISTS idx_jobs_user_sha ON jobs(user_id, sha256);
 
 CREATE TABLE IF NOT EXISTS applications (
     id TEXT PRIMARY KEY,
@@ -176,7 +174,6 @@ CREATE TABLE IF NOT EXISTS payments (
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL DEFAULT ''
 );
-CREATE INDEX IF NOT EXISTS idx_payments_user ON payments(user_id, created_at DESC);
 
 CREATE TABLE IF NOT EXISTS webhook_events (
     event_id TEXT PRIMARY KEY,
@@ -211,6 +208,12 @@ CREATE TABLE IF NOT EXISTS usage_events (
     event_type TEXT NOT NULL,
     created_at TEXT NOT NULL
 );
+"""
+
+POST_MIGRATION_INDEXES = """
+CREATE INDEX IF NOT EXISTS idx_jobs_user_created ON jobs(user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_jobs_user_sha ON jobs(user_id, sha256);
+CREATE INDEX IF NOT EXISTS idx_payments_user ON payments(user_id, created_at DESC);
 """
 
 
@@ -264,6 +267,8 @@ def init_db(db_path: Path | None = None) -> None:
         _ensure_column(con, "payments", "payment_id", "TEXT DEFAULT ''")
         _ensure_column(con, "payments", "signature", "TEXT DEFAULT ''")
         _ensure_column(con, "payments", "updated_at", "TEXT NOT NULL DEFAULT ''")
+
+        con.executescript(POST_MIGRATION_INDEXES)
 
         con.execute(
             "UPDATE applications SET status='DELIVERY_UNCERTAIN', "

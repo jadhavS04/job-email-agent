@@ -416,3 +416,40 @@ def test_spa_and_swagger_served(client):
     assert "Swagger UI" in docs.text
 
 
+def test_legacy_v1_sqlite_migration_on_startup(tmp_path, monkeypatch):
+    import sqlite3
+
+    legacy_db = tmp_path / "legacy.sqlite3"
+    with sqlite3.connect(legacy_db) as con:
+        con.executescript(
+            """
+            CREATE TABLE jobs (
+                id TEXT PRIMARY KEY, filename TEXT NOT NULL, image_path TEXT NOT NULL,
+                sha256 TEXT NOT NULL UNIQUE, company TEXT DEFAULT '', role TEXT DEFAULT '',
+                recruiter_name TEXT DEFAULT '', recruiter_email TEXT DEFAULT '',
+                location TEXT DEFAULT '', description TEXT DEFAULT '',
+                match_score INTEGER, missing_skills TEXT DEFAULT '[]',
+                subject TEXT DEFAULT '', body TEXT DEFAULT '', status TEXT NOT NULL,
+                error TEXT DEFAULT '', sent_at TEXT, created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+            CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+            CREATE TABLE usage_events (id INTEGER PRIMARY KEY AUTOINCREMENT, job_id TEXT NOT NULL, event_type TEXT NOT NULL, created_at TEXT NOT NULL);
+            CREATE TABLE payments (id TEXT PRIMARY KEY, plan TEXT NOT NULL, amount INTEGER NOT NULL, status TEXT NOT NULL, created_at TEXT NOT NULL);
+            INSERT INTO jobs(id, filename, image_path, sha256, status, created_at, updated_at)
+            VALUES('j1', 'shot.png', 'uploads/j1.png', 'abc123', 'SENT', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');
+            """
+        )
+
+    monkeypatch.setenv("DATABASE_URL", "")
+    monkeypatch.setenv("DATABASE_PATH", str(legacy_db))
+    with TestClient(main.app) as c:
+        assert c.get("/api/health").status_code == 200
+
+    with db.connect(legacy_db) as con:
+        row = con.execute("SELECT id, user_id, status FROM jobs WHERE id='j1'").fetchone()
+        assert row["status"] == "SENT"
+        assert row["user_id"] == ""
+
+
+
