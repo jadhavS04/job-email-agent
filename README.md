@@ -1,91 +1,61 @@
-# Job Email Agent
+# Job Email Agent — Multi-User SaaS Workspace
 
-Turn job-post screenshots (or pasted text) into tailored application emails, review them in a
-browser, then send them one by one from your Gmail, slowly and with a daily cap.
+An AI-powered job application assistant built with **FastAPI**, **React + Vite**, **Google Gemini**, **Per-User Gmail OAuth (`gmail.send`)**, **PDF Resume Matching**, and **Razorpay Test-Mode Billing**.
 
-```
-screenshots / text -> queue (SQLite) -> read post (Claude) -> write email (Claude)
-                   -> validate (plain code) -> YOU review + approve -> rate-limited send (Gmail API)
-```
+## Core Workflow
 
-Needs: Python 3.10+, Node 18+, an Anthropic API key, and (for real sending) a Google Cloud OAuth client.
+1. **Register / Sign in** (multi-user accounts with session tokens and password reset).
+2. **Connect Gmail** via per-user OAuth (`https://www.googleapis.com/auth/gmail.send`, encrypted at rest).
+3. **Upload PDF Resume(s)** and edit your **Candidate Profile**.
+4. **Upload Job Screenshots** (PNG, JPG, WEBP; magic-byte validated).
+5. **Gemini AI Router** extracts company, role, location, required skills, and recruiter email (without inventing emails), computes a **resume-match score** and **missing skills**, and drafts an editable application email.
+6. **Review, Edit & Test Send**:
+   - Edit extracted job details, subject, body, and attached resume.
+   - Use **Test Send** to send a safe test email to `TEST_EMAIL_ADDRESS` (no attachment, keeps `DRY_RUN=true`).
+7. **Approve & Send**: Explicitly approve each email before Gmail delivery, with duplicate-application protection and delivery attempt tracking.
 
-## 1. Setup
+## Quick Start (Windows)
 
-```bash
-# backend (from this folder)
-python -m venv venv
-source venv/bin/activate            # Windows: venv\Scripts\activate
-pip install -r requirements.txt
-cp .env.example .env                # then put your ANTHROPIC_API_KEY in .env
-
-# frontend
-cd frontend && npm install && cd ..
-```
-
-Then:
-1. Open `profile.md` and replace every `<<FILL IN ...>>` line with real facts (the writer may only use what is in this file).
-2. Put your resume PDF(s) in `resumes/` (for example an AI version and a data version).
-
-## 2. Run
-
-Terminal 1 (backend): `uvicorn backend.main:app --reload`
-Terminal 2 (UI): `cd frontend && npm run dev` then open http://localhost:5173
-
-Flow in the UI: drop screenshots -> **Draft emails** -> open each row, compare the **To** address with the
-screenshot -> **Approve** -> **Send approved**.
-
-`DRY_RUN=true` (the default) means "send" only simulates and marks rows "Test run done". Set
-`DRY_RUN=false` in `.env` and restart the backend when you are ready to send for real.
-
-## 3. Gmail setup (only needed for real sending and "Save to Gmail Drafts")
-
-1. Go to console.cloud.google.com, create a project, and enable the **Gmail API**.
-2. OAuth consent screen: choose External, fill the basics, and add your own Gmail address under **Test users**.
-3. Credentials -> Create credentials -> OAuth client ID -> **Desktop app**. Download the JSON.
-4. Save it in this folder as `credentials.json`.
-5. Run `python -m backend.cli auth`. A browser opens; approve access. `token.json` is created.
-   (Apps in testing mode may need this login repeated after about a week.)
-
-The app asks only for the `gmail.compose` permission: it can create drafts and send, not read your inbox.
-Start by testing with a second Gmail address of your own as the "recruiter".
-
-## 4. Command line (same workflow without the UI)
-
-```bash
-python -m backend.cli ingest test_posts/sample_posts.txt   # or a folder of screenshots
-python -m backend.cli process
-python -m backend.cli list
-python -m backend.cli approve --all
-python -m backend.cli send
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements-dev.txt
+cd frontend
+npm install
+npm run build
+cd ..
+python -m uvicorn backend.main:app --reload --host 127.0.0.1 --port 8000
 ```
 
-## 5. Tests
+Or double-click `setup_windows.bat` followed by `start_windows.bat`.
 
-```bash
-pip install -r requirements-dev.txt
-pytest
+Open:
+- App: `http://127.0.0.1:8000`
+- Swagger API Docs: `http://127.0.0.1:8000/docs`
+
+## Safety Defaults
+
+Keep these settings during development and testing:
+
+```env
+DRY_RUN=true
+AUTOPILOT_ENABLED=false
 ```
-The tests replace Claude and Gmail with fakes, so they need no key and no network.
 
-## 6. Project map
+- `DRY_RUN=true` blocks live recruiter sending while still allowing `POST /api/jobs/{job_id}/test-send` to `TEST_EMAIL_ADDRESS`.
+- `AUTOPILOT_ENABLED=false` ensures human approval is mandatory for every email.
 
-| File | Step | Job |
-|---|---|---|
-| `backend/extractor.py` | 1 + 3 | text or screenshot -> `JobInfo` (tool use forces structured output) |
-| `backend/writer.py` | 2 | `JobInfo` + `profile.md` -> subject, body, resume choice |
-| `backend/gmail_client.py` | 4 | build the email with attachment, create draft, send |
-| `backend/validator.py` | 5 | placeholder, subject, company, length, resume, email checks |
-| `backend/db.py` | 6 | SQLite queue, statuses, atomic `claim`, crash recovery |
-| `backend/pipeline.py` | 6 | ingest + the bulk loop with per-item error isolation |
-| `backend/sender.py` | 7 | send approved items with delay and daily cap |
-| `backend/main.py` | 7 | FastAPI endpoints used by the UI |
-| `frontend/src/App.jsx` | 7 | review screen: screenshot next to the email, approve, send |
-| `backend/cli.py` | | command-line version |
+## Subscription Plans & Model Routing
 
-## 7. Known limits
+| Plan | Price | Daily Limit | Period Limit | Resumes | AI Model Tier |
+|---|---:|---:|---:|---:|---|
+| Free Starter | ₹0 | 5 | 150 / month | 1 | `GEMINI_FREE_MODEL` |
+| Sprint Pass | ₹49 / 7 days | 15 | 60 / pass | 2 | `GEMINI_PAID_MODEL` |
+| Job Seeker Pass | ₹99 / month | 30 | 400 / month | 3 | `GEMINI_PAID_MODEL` |
+| Pro Career Agent | ₹249 / month | 100 | 1,200 / month | Unlimited | `GEMINI_PAID_MODEL` |
 
-- One job per screenshot. A screenshot with several jobs is not split.
-- Email addresses read from images can contain a misread character. That is why nothing is sent without your review.
-- Posts that say "apply on our website only" are skipped (no email to send to).
-- Gmail can restrict accounts that send many similar emails quickly. Keep the delay and daily limit.
+## Tests
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest -v
+```
