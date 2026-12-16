@@ -55,19 +55,22 @@ def get_user_plan(user_id: str) -> config.PlanConfig:
     return config.PLANS[get_user_plan_id(user_id)]
 
 
-def _usage_window_counts(user_id: str, op_type: str, pass_started_at: str | None = None) -> tuple[int, int]:
+def _usage_window_counts(user_id: str, op_types: str | tuple[str, ...], pass_started_at: str | None = None) -> tuple[int, int]:
+    if isinstance(op_types, str):
+        op_types = (op_types,)
     now = db.utcnow()
     day_start = datetime(now.year, now.month, now.day, tzinfo=timezone.utc).isoformat()
     month_start = datetime(now.year, now.month, 1, tzinfo=timezone.utc).isoformat()
     period_start = max(month_start, pass_started_at) if pass_started_at else month_start
+    marks = ",".join("?" for _ in op_types)
     with db.connect() as con:
         daily = con.execute(
-            "SELECT COUNT(*) AS n FROM usage_records WHERE user_id=? AND operation_type=? AND created_at>=?",
-            (user_id, op_type, day_start),
+            f"SELECT COUNT(*) AS n FROM usage_records WHERE user_id=? AND operation_type IN ({marks}) AND created_at>=?",
+            (user_id, *op_types, day_start),
         ).fetchone()["n"]
         period = con.execute(
-            "SELECT COUNT(*) AS n FROM usage_records WHERE user_id=? AND operation_type=? AND created_at>=?",
-            (user_id, op_type, period_start),
+            f"SELECT COUNT(*) AS n FROM usage_records WHERE user_id=? AND operation_type IN ({marks}) AND created_at>=?",
+            (user_id, *op_types, period_start),
         ).fetchone()["n"]
     return int(daily), int(period)
 
@@ -89,8 +92,8 @@ def get_user_usage(user_id: str) -> dict[str, Any]:
     plan = config.PLANS[plan_id]
     pass_start = sub["started_at"] if (sub and plan_id == "sprint") else None
 
-    daily_sent, period_sent = _usage_window_counts(user_id, "email_send", pass_start)
-    daily_proc, period_proc = _usage_window_counts(user_id, "extract", pass_start)
+    daily_sent, period_sent = _usage_window_counts(user_id, ("email_send",), pass_start)
+    daily_ai, period_ai = _usage_window_counts(user_id, ("ai_credit",), pass_start)
 
     now = db.utcnow()
     month_start = datetime(now.year, now.month, 1, tzinfo=timezone.utc).isoformat()
@@ -114,8 +117,13 @@ def get_user_usage(user_id: str) -> dict[str, Any]:
         "daily_limit": plan.daily_email_limit,
         "monthly_used": period_sent,
         "monthly_limit": plan.total_email_limit,
-        "daily_processed": daily_proc,
-        "monthly_processed": period_proc,
+        "daily_ai_used": daily_ai,
+        "daily_ai_limit": plan.daily_ai_limit,
+        "monthly_ai_used": period_ai,
+        "monthly_ai_limit": plan.monthly_ai_limit,
+        "max_batch_upload": plan.max_batch_upload,
+        "daily_processed": daily_ai,
+        "monthly_processed": period_ai,
         "resumes_used": int(resumes_count),
         "resume_limit": plan.resume_limit,
         "allowed_tones": list(plan.allowed_tones),
@@ -129,21 +137,60 @@ def get_user_usage(user_id: str) -> dict[str, Any]:
     }
 
 
-def enforce_processing_quota(user_id: str) -> config.PlanConfig:
+def reserve_ai_credit(user_id: str, job_id: str = "", reason: str = "extract") -> config.PlanConfig:
+    """Atomically check and reserve 1 AI processing credit before queuing/calling Gemini."""
+    cap = config.monthly_spend_cap_usd()
+    if cap > 0 and get_global_monthly_spend_usd() >= cap:
+        raise HTTPException(503, "Monthly AI spend protection cap reached. Contact support or raise AI_MONTHLY_SPEND_CAP_USD.")
+
     sub = get_active_subscription(user_id)
     plan_id = sub["plan_id"] if (sub and sub["plan_id"] in config.PLANS) else "free"
     plan = config.PLANS[plan_id]
     pass_start = sub["started_at"] if (sub and plan_id == "sprint") else None
-    daily, period = _usage_window_counts(user_id, "extract", pass_start)
-    # Allow slight processing headroom above send cap while still preventing abuse
-    if daily >= plan.daily_email_limit * 2 or period >= plan.total_email_limit * 2:
-        raise HTTPException(
-            429,
-            f"{plan.name} daily/period screenshot processing limit reached. Upgrade your plan for higher limits.",
+
+    now = db.utcnow()
+    day_start = datetime(now.year, now.month, now.day, tzinfo=timezone.utc).isoformat()
+    month_start = datetime(now.year, now.month, 1, tzinfo=timezone.utc).isoformat()
+    period_start = max(month_start, pass_start) if pass_start else month_start
+
+    with db.connect() as con:
+        con.execute("BEGIN IMMEDIATE")
+        daily = con.execute(
+            "SELECT COUNT(*) AS n FROM usage_records WHERE user_id=? AND operation_type='ai_credit' AND created_at>=?",
+            (user_id, day_start),
+        ).fetchone()["n"]
+        period = con.execute(
+            "SELECT COUNT(*) AS n FROM usage_records WHERE user_id=? AND operation_type='ai_credit' AND created_at>=?",
+            (user_id, period_start),
+        ).fetchone()["n"]
+        if int(daily) >= plan.daily_ai_limit or int(period) >= plan.monthly_ai_limit:
+            raise HTTPException(
+                429,
+                f"{plan.name} AI credit limit reached (Daily: {plan.daily_ai_limit}, Period: {plan.monthly_ai_limit}). "
+                "Failed sends never consume extra AI credits; upgrade your plan for more daily AI credits.",
+            )
+        con.execute(
+            "INSERT INTO usage_records(user_id, job_id, operation_type, ai_model, created_at) VALUES(?,?,?,?,?)",
+            (user_id, job_id, "ai_credit", reason, now.isoformat()),
         )
+    return plan
+
+
+def enforce_processing_quota(user_id: str) -> config.PlanConfig:
+    """Check whether at least 1 AI credit remains without consuming it yet."""
     cap = config.monthly_spend_cap_usd()
     if cap > 0 and get_global_monthly_spend_usd() >= cap:
         raise HTTPException(503, "Monthly AI spend protection cap reached. Contact support or raise AI_MONTHLY_SPEND_CAP_USD.")
+    sub = get_active_subscription(user_id)
+    plan_id = sub["plan_id"] if (sub and sub["plan_id"] in config.PLANS) else "free"
+    plan = config.PLANS[plan_id]
+    pass_start = sub["started_at"] if (sub and plan_id == "sprint") else None
+    daily, period = _usage_window_counts(user_id, ("ai_credit",), pass_start)
+    if daily >= plan.daily_ai_limit or period >= plan.monthly_ai_limit:
+        raise HTTPException(
+            429,
+            f"{plan.name} AI credit limit reached (Daily: {plan.daily_ai_limit}, Period: {plan.monthly_ai_limit}).",
+        )
     return plan
 
 
@@ -152,7 +199,7 @@ def enforce_email_quota(user_id: str) -> config.PlanConfig:
     plan_id = sub["plan_id"] if (sub and sub["plan_id"] in config.PLANS) else "free"
     plan = config.PLANS[plan_id]
     pass_start = sub["started_at"] if (sub and plan_id == "sprint") else None
-    daily, period = _usage_window_counts(user_id, "email_send", pass_start)
+    daily, period = _usage_window_counts(user_id, ("email_send",), pass_start)
     if daily >= plan.daily_email_limit or period >= plan.total_email_limit:
         raise HTTPException(
             429,

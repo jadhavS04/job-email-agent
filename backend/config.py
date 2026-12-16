@@ -93,6 +93,13 @@ def paid_model_id() -> str:
     return os.getenv("GEMINI_PAID_MODEL", "gemini-3.8-flash").strip() or "gemini-3.8-flash"
 
 
+def _env_int(name: str, default: int) -> int:
+    try:
+        return max(1, int(os.getenv(name, str(default))))
+    except ValueError:
+        return default
+
+
 @dataclass(frozen=True)
 class PlanConfig:
     id: str
@@ -103,6 +110,9 @@ class PlanConfig:
     duration_days: int | None
     daily_email_limit: int
     total_email_limit: int
+    daily_ai_limit: int
+    monthly_ai_limit: int
+    max_batch_upload: int
     resume_limit: int | None
     allowed_tones: tuple[str, ...]
     history_limit: int | None
@@ -124,6 +134,9 @@ PLANS: dict[str, PlanConfig] = {
         duration_days=None,
         daily_email_limit=5,
         total_email_limit=150,
+        daily_ai_limit=_env_int("FREE_DAILY_AI_CREDITS", 5),
+        monthly_ai_limit=_env_int("FREE_MONTHLY_AI_CREDITS", 50),
+        max_batch_upload=5,
         resume_limit=1,
         allowed_tones=("formal",),
         history_limit=10,
@@ -143,6 +156,9 @@ PLANS: dict[str, PlanConfig] = {
         duration_days=7,
         daily_email_limit=15,
         total_email_limit=60,
+        daily_ai_limit=15,
+        monthly_ai_limit=60,
+        max_batch_upload=15,
         resume_limit=2,
         allowed_tones=("formal", "startup", "direct"),
         history_limit=None,
@@ -162,6 +178,9 @@ PLANS: dict[str, PlanConfig] = {
         duration_days=30,
         daily_email_limit=30,
         total_email_limit=400,
+        daily_ai_limit=30,
+        monthly_ai_limit=400,
+        max_batch_upload=25,
         resume_limit=3,
         allowed_tones=("formal", "startup", "direct"),
         history_limit=None,
@@ -181,6 +200,9 @@ PLANS: dict[str, PlanConfig] = {
         duration_days=30,
         daily_email_limit=100,
         total_email_limit=1200,
+        daily_ai_limit=100,
+        monthly_ai_limit=1200,
+        max_batch_upload=25,
         resume_limit=None,
         allowed_tones=("formal", "startup", "direct", "custom"),
         history_limit=None,
@@ -205,6 +227,9 @@ def serialize_plans() -> dict[str, dict[str, Any]]:
             "duration_days": p.duration_days,
             "daily": p.daily_email_limit,
             "monthly": p.total_email_limit,
+            "daily_ai_limit": p.daily_ai_limit,
+            "monthly_ai_limit": p.monthly_ai_limit,
+            "max_batch_upload": p.max_batch_upload,
             "resume_limit": p.resume_limit,
             "allowed_tones": list(p.allowed_tones),
             "history_limit": p.history_limit,

@@ -452,4 +452,70 @@ def test_legacy_v1_sqlite_migration_on_startup(tmp_path, monkeypatch):
         assert row["user_id"] == ""
 
 
+def test_50_image_batch_cannot_burn_ai_credits(client, monkeypatch):
+    headers = register_and_headers(client, "Burst", "burst@example.com")
+    client.put("/api/profile", headers=headers, json={"profile": "Python developer"})
+
+    ai_calls = {"count": 0}
+
+    def counting_analyze(*args, **kwargs):
+        ai_calls["count"] += 1
+        return {
+            "company": "TestCo",
+            "role": "Python Dev",
+            "recruiter_email": "hr@testco.example",
+            "location": "Remote",
+            "description": "Python required.",
+            "application_method": "email",
+            "required_skills": ["Python"],
+        }
+
+    monkeypatch.setattr(ai_router, "analyze_image", counting_analyze)
+    monkeypatch.setattr(ai_router, "draft_email", lambda *a, **kw: {
+        "subject": "Application for Python Dev",
+        "body": "Applying for Python Dev.",
+        "match_score": 100,
+        "matching_skills": ["Python"],
+        "missing_skills": [],
+        "tone": "formal",
+    })
+
+    # Upload 50 unique screenshots in a single batch on the Free plan (5 AI credits/day)
+    files = [("files", (f"shot_{i}.png", make_png_bytes((i % 250, (i * 3) % 250, 40)), "image/png")) for i in range(50)]
+    res = client.post("/api/screenshots", headers=headers, files=files)
+    assert res.status_code == 200
+    body = res.json()
+    assert body["uploaded"] == 5
+    assert len(body["skipped"]) == 45
+    assert ai_calls["count"] == 5
+
+    # Email send quota remains untouched at 0/5, while AI credits are 5/5
+    usage = client.get("/api/usage", headers=headers).json()
+    assert usage["daily_used"] == 0
+    assert usage["daily_ai_used"] == 5
+    assert usage["daily_ai_limit"] == 5
+
+    # Attempting another upload or redraft is blocked with 429 and calls Gemini 0 more times
+    job_id = body["items"][0]["id"]
+    redraft_blocked = client.post(f"/api/jobs/{job_id}/redraft", headers=headers, json={"tone": "formal"})
+    assert redraft_blocked.status_code == 429
+    assert ai_calls["count"] == 5
+
+    # Even if a Gmail send fails, retrying the send does NOT burn extra AI credits
+    class FailingMessages:
+        def send(self, userId, body):
+            raise RuntimeError("SMTP/Gmail temporary 503")
+
+    class FailingService:
+        def users(self):
+            return type("Users", (), {"messages": lambda self: FailingMessages()})()
+
+    monkeypatch.setenv("DRY_RUN", "false")
+    monkeypatch.setattr(gmail_service, "build_gmail_service_for_user", lambda uid: FailingService())
+    fail_res = client.post(f"/api/jobs/{job_id}/send", headers=headers, data={"approved": "true"})
+    assert fail_res.status_code == 502
+    assert ai_calls["count"] == 5
+
+
+
 
