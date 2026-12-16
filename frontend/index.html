@@ -1,41 +1,12 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Job Email Agent</title>
-<style>
-:root{font-family:Inter,ui-sans-serif,system-ui;color:#172033;background:#f5f7fb}*{box-sizing:border-box}body{margin:0}
-header{background:#111827;color:white;padding:22px max(22px,calc((100% - 1120px)/2));display:flex;justify-content:space-between;align-items:center}
-header strong{font-size:20px}header span{font-size:13px;color:#cbd5e1}.wrap{max-width:1120px;margin:30px auto;padding:0 20px}
-.hero{display:flex;justify-content:space-between;gap:20px;align-items:center;margin-bottom:24px}.hero h1{margin:0 0 8px;font-size:30px}.muted{color:#64748b}
-.panel{background:white;border:1px solid #e2e8f0;border-radius:16px;padding:22px;margin-bottom:18px;box-shadow:0 4px 18px #0f172a08}
-.upload{border:2px dashed #94a3b8;border-radius:12px;padding:34px;text-align:center;background:#f8fafc}
-button,.btn{border:0;border-radius:9px;padding:11px 16px;background:#2563eb;color:white;font-weight:650;cursor:pointer}button.secondary{background:#e2e8f0;color:#1e293b}
-input[type=file]{max-width:100%;margin:14px} .stats{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}.stat{background:#f8fafc;padding:14px;border-radius:12px}.stat b{display:block;font-size:25px}
-.job{display:grid;grid-template-columns:110px 1fr auto;gap:16px;padding:15px 0;border-bottom:1px solid #e2e8f0;align-items:center}.job:last-child{border:0}.job img{width:110px;height:76px;object-fit:cover;border-radius:8px;background:#e2e8f0}
-.pill{font-size:12px;border-radius:99px;padding:5px 9px;background:#e2e8f0;white-space:nowrap}.READY{background:#dcfce7;color:#166534}.FAILED,.NEEDS_REVIEW{background:#fee2e2;color:#991b1b}
-pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f8fafc;padding:12px;border-radius:8px}.hidden{display:none}
-@media(max-width:700px){.stats{grid-template-columns:repeat(2,1fr)}.hero{display:block}.job{grid-template-columns:75px 1fr}.job img{width:75px;height:65px}.job .pill{grid-column:2}.wrap{margin:18px auto}}
-</style></head><body>
-<header><strong>✦ Job Email Agent</strong><span>Screenshot → Job intelligence → Application draft</span></header>
-<main class="wrap">
-<section class="hero"><div><h1>Your job application workspace</h1><div class="muted">Upload a batch of job-post screenshots. Each screenshot is processed independently.</div></div><span class="pill" id="modelBadge">Google Gemini · Dry run</span></section>
-<section class="panel"><div class="stats">
-<div class="stat"><b id="total">0</b><span class="muted">Screenshots</span></div><div class="stat"><b id="queued">0</b><span class="muted">Queued</span></div><div class="stat"><b id="ready">0</b><span class="muted">Drafts ready</span></div><div class="stat"><b id="failed">0</b><span class="muted">Need attention</span></div>
-</div></section>
-<section class="panel"><h2>Screenshot inbox</h2><p class="muted">Select multiple PNG, JPG or WEBP images. Maximum 12 MB per image.</p>
-<div class="upload"><form id="uploadForm"><input id="files" name="files" type="file" accept="image/png,image/jpeg,image/webp" multiple required><br><button>Upload screenshots</button></form><p id="uploadMsg" class="muted"></p></div></section>
-<section class="panel"><h2>Processing queue</h2><p class="muted">AI extraction runs one screenshot at a time. Review the extracted recipient and draft before any real delivery is configured.</p><div id="jobs"><p class="muted">No screenshots uploaded yet.</p></div></section>
-<section class="panel"><h2>Autopilot settings</h2><p class="muted">One-time policy preference. Live Gmail sending is not enabled in this MVP; this switch only saves your preference.</p><label><input id="autopilot" type="checkbox"> Enable automation preference</label><p id="automationMsg" class="muted"></p></section>
-</main>
-<script>
-const $=id=>document.getElementById(id);
-async function refresh(){try{const r=await fetch('/api/jobs');const data=await r.json();const jobs=data.items;
-$('total').textContent=jobs.length;$('queued').textContent=jobs.filter(x=>['QUEUED','EXTRACTING','GENERATING'].includes(x.status)).length;
-$('ready').textContent=jobs.filter(x=>x.status==='READY').length;$('failed').textContent=jobs.filter(x=>['FAILED','NEEDS_REVIEW','SKIPPED'].includes(x.status)).length;
-$('jobs').innerHTML=jobs.length?jobs.map(j=>`<article class="job"><img src="${j.image_url}" alt=""><div><b>${esc(j.role||j.filename)}</b><div class="muted">${esc(j.company||'Company not extracted')} · ${esc(j.recruiter_email||'No recruiter email')}</div><small class="muted">${esc(j.error||j.location||'Processing')}</small>${j.email_subject?'<details><summary>View generated email</summary><p><b>'+esc(j.email_subject)+'</b></p><pre>'+esc(j.email_body)+'</pre></details>':''}</div><span class="pill ${j.status}">${j.status}</span></article>`).join(''):'<p class="muted">No screenshots uploaded yet.</p>';
-}catch(e){$('jobs').textContent='Cannot connect to backend.'}}
-function esc(s){return String(s||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
-$('uploadForm').addEventListener('submit',async e=>{e.preventDefault();const files=$('files').files;if(!files.length)return;const f=new FormData();for(const file of files)f.append('files',file);$('uploadMsg').textContent='Uploading…';const r=await fetch('/api/screenshots',{method:'POST',body:f});const d=await r.json();$('uploadMsg').textContent=r.ok?'Uploaded '+d.uploaded+' screenshot(s). Processing started.':(d.detail||'Upload failed');$('files').value='';refresh()});
-$('autopilot').addEventListener('change',async e=>{const f=new FormData();f.append('enabled',String(e.target.checked));const r=await fetch('/api/automation',{method:'POST',body:f});const d=await r.json();$('automationMsg').textContent=d.message||''});
-async function loadAutomation(){const r=await fetch('/api/automation');const d=await r.json();$('autopilot').checked=d.enabled;$('automationMsg').textContent=d.note}
-fetch('/api/model').then(r=>r.json()).then(m=>{ $('modelBadge').textContent=m.provider+' · '+m.model+' · '+m.plan; }).catch(()=>{});refresh();loadAutomation();setInterval(refresh,5000);
-</script></body></html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Job Email Agent — AI Career Application Workspace</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.jsx"></script>
+  </body>
+</html>

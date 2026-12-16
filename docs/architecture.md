@@ -1,20 +1,15 @@
-# Architecture
+# Architecture — Multi-User Job Email Agent
 
-## Current local MVP
+## Backend Modules (`backend/`)
 
-Browser dashboard → FastAPI → local private uploads + SQLite → per-screenshot processing task → Anthropic vision extraction → profile-grounded email draft → dashboard status.
+- `config.py`: Loads `.env` from project root, defines configurable `PLANS`, model tier IDs, upload limits, and fail-closed `is_dry_run()` / `is_autopilot_enabled()`.
+- `db.py`: SQLite persistence with `contextlib.closing`, WAL mode, foreign keys, and non-destructive schema upgrades (`users`, `sessions`, `password_resets`, `user_gmail_connections`, `oauth_states`, `resumes`, `jobs`, `applications`, `email_deliveries`, `subscriptions`, `payments`, `webhook_events`, `usage_records`).
+- `security.py`: PBKDF2-HMAC-SHA256 password hashing, hashed session tokens (Bearer + HttpOnly cookie), Fernet encryption for Gmail OAuth tokens, PIL magic-byte image validation, `pypdf` PDF validation & text extraction, and sliding-window rate limiting.
+- `ai_router.py`: Centralized Gemini model routing (`free` vs `paid`), structured JSON extraction, multi-field `extract_recruiter_email`, `get_eligibility_warning`, deterministic + AI skill-match scoring, tone-aware drafting, and token/cost logging with monthly spend cap enforcement.
+- `gmail_service.py`: Per-user PKCE Gmail OAuth (`gmail.send` scope), encrypted credential storage/refresh, `test_send_job`, and explicit-approval `send_approved_job` with 30-day duplicate guard, atomic `SENDING` lock, and `DELIVERY_UNCERTAIN` recovery.
+- `billing.py`: Plan resolution with automatic Sprint/monthly expiry, backend daily/period/resume quota enforcement, Razorpay order creation, HMAC signature verification, idempotent webhook handling (`order.paid`, `payment.captured`, `payment.failed`), and cancellation.
+- `main.py`: FastAPI REST API + SPA static serving from `frontend/dist`.
 
-## Processing rules
+## Frontend (`frontend/`)
 
-- Each screenshot is a distinct job record.
-- SHA-256 prevents identical file uploads from being processed twice.
-- The model must return blank values for fields not legible in the image; recipient email is never guessed.
-- Website-only applications are marked SKIPPED.
-- AI output is treated as untrusted data and must be validated before any future delivery integration.
-- The current implementation does not send email.
-
-## Production target
-
-Next.js/PWA → FastAPI API → authentication and entitlement middleware → PostgreSQL + private object storage → Redis/Celery queue → extraction/matching/writing/validation services → Gmail delivery gate → audit log.
-
-The delivery gate must check user ownership, active subscription, one-time authorization policy, validated recipient, duplicate job fingerprint, daily/monthly quota, attachment selection, dry-run state and account pause status. Delivery should be idempotent and logged. Do not use model output as authorization.
+- React 18 + Vite SPA (`frontend/src/App.jsx`, `api.js`, `styles.css`) built into `frontend/dist/` and served directly by FastAPI, with Vite dev-server proxy support on port `5173`.
