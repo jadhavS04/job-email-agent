@@ -138,13 +138,10 @@ export function OverviewView({ loading, jobs, usage, analytics, resumes, profile
           </div>
           <div className="stack-sm" style={{ marginTop: 14 }}>
             <Meter label="Daily AI extraction credits" used={usage?.daily_ai_used ?? 0} limit={usage?.daily_ai_limit ?? 5} />
-            <Meter label="Period AI extraction credits" used={usage?.monthly_ai_used ?? 0} limit={usage?.monthly_ai_limit ?? 50} />
+            <Meter label="Period AI extraction credits" used={usage?.monthly_ai_used ?? 0} limit={usage?.monthly_ai_limit ?? 20} />
             <Meter label="Daily email sends" used={usage?.daily_used ?? 0} limit={usage?.daily_limit ?? 5} />
-            <Meter label="Period email sends" used={usage?.monthly_used ?? 0} limit={usage?.monthly_limit ?? 150} />
+            <Meter label="Period email sends" used={usage?.monthly_used ?? 0} limit={usage?.monthly_limit ?? 20} />
           </div>
-          <p className="muted" style={{ marginTop: 12 }}>
-            Month AI tokens: <strong>{usage?.ai_tokens_month ?? 0}</strong> · Est. AI cost: <strong>${usage?.ai_cost_usd ?? 0}</strong>
-          </p>
         </section>
 
         <section className="glass-card">
@@ -333,13 +330,86 @@ export function JobAnalysisView({ jobs, resumes, usage, onUploaded, onOpenPipeli
   );
 }
 
-export function PipelineView({ jobs, resumes, usage, health, gmail, onRefresh, notify }) {
+function BatchSendModal({ selectedJobs, health, gmail, onClose, onDone, notify }) {
+  const [confirmed, setConfirmed] = useState(false);
+  const [sending, setSending] = useState(false);
+
+  const handleBatchSend = async () => {
+    if (!gmail?.connected) {
+      notify("Connect your Gmail account in Integrations before sending.", "error");
+      return;
+    }
+    setSending(true);
+    let sent = 0;
+    let failed = 0;
+    for (const job of selectedJobs) {
+      try {
+        await api.send(job.id, false);
+        sent += 1;
+      } catch (err) {
+        failed += 1;
+        notify(`${job.company || job.role}: ${err.message}`, "error");
+      }
+    }
+    setSending(false);
+    if (sent > 0) {
+      notify(`Batch complete: ${sent} sent${failed ? `, ${failed} skipped/failed` : ""}.`, "success");
+    }
+    await onDone();
+  };
+
+  return (
+    <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Batch Approve & Send" onClick={onClose}>
+      <div className="modal" onClick={(e) => e.stopPropagation()}>
+        <div className="modal-head">
+          <h2 style={{ margin: 0 }}>Pro Batch Approve &amp; Send ({selectedJobs.length})</h2>
+          <button type="button" className="btn ghost sm" onClick={onClose}>✕</button>
+        </div>
+
+        {health?.dry_run && (
+          <div className="alert warn" style={{ marginTop: 12 }}>
+            <strong>Safe Sandbox Mode is active.</strong> Live recruiter sending is paused in this environment.
+          </div>
+        )}
+
+        <div className="stack-sm" style={{ marginTop: 14, maxHeight: 280, overflowY: "auto" }}>
+          {selectedJobs.map((j) => (
+            <div key={j.id} className="glass-inset">
+              <div><strong>{j.company || "Company"} — {j.role || j.filename}</strong></div>
+              <div className="muted">To: {j.recruiter_email} · Attachment: {j.resume_filename || "Default PDF"}</div>
+              <div className="muted">Subject: {j.subject}</div>
+            </div>
+          ))}
+        </div>
+
+        <label className="check-confirm">
+          <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} />
+          <span>I reviewed all recipients, subjects, and attached resumes above and approve sending this batch via Gmail.</span>
+        </label>
+
+        <div className="actions-row" style={{ justifyContent: "flex-end", marginTop: 16 }}>
+          <button type="button" className="btn secondary" onClick={onClose}>Cancel</button>
+          <button type="button" className="btn success" disabled={!confirmed || sending} onClick={handleBatchSend}>
+            {sending ? "Sending Batch..." : `Approve & Send ${selectedJobs.length} Email(s)`}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function PipelineView({ jobs, resumes, usage, health, gmail, prefs, onRefresh, onOpenBilling, notify }) {
   const [statusFilter, setStatusFilter] = useState("ALL");
   const [search, setSearch] = useState("");
   const [openId, setOpenId] = useState(null);
   const [selectedJobDetail, setSelectedJobDetail] = useState(null);
   const [sendModalJob, setSendModalJob] = useState(null);
+  const [batchModalOpen, setBatchModalOpen] = useState(false);
+  const [selectedIds, setSelectedIds] = useState([]);
   const [resumePreviewUrl, setResumePreviewUrl] = useState("");
+
+  const isPro = usage?.plan === "pro";
+  const batchEnabled = isPro && (prefs?.batchMode ?? true);
 
   const filtered = jobs.filter((j) => {
     if (statusFilter !== "ALL" && j.status !== statusFilter) return false;
@@ -350,6 +420,13 @@ export function PipelineView({ jobs, resumes, usage, health, gmail, onRefresh, n
     }
     return true;
   });
+
+  const readyInView = filtered.filter((j) => j.status === "READY_FOR_REVIEW" && j.recruiter_email);
+  const selectedReadyJobs = readyInView.filter((j) => selectedIds.includes(j.id));
+
+  const toggleSelect = (jobId) => {
+    setSelectedIds((prev) => (prev.includes(jobId) ? prev.filter((id) => id !== jobId) : [...prev, jobId]));
+  };
 
   const toggleOpen = async (jobId) => {
     if (openId === jobId) {
@@ -404,6 +481,42 @@ export function PipelineView({ jobs, resumes, usage, health, gmail, onRefresh, n
               onChange={(e) => setSearch(e.target.value)}
               className="search-input"
             />
+            {readyInView.length > 0 && (
+              batchEnabled ? (
+                <>
+                  <button
+                    type="button"
+                    className="btn sm secondary"
+                    onClick={() =>
+                      setSelectedIds(
+                        selectedReadyJobs.length === readyInView.length ? [] : readyInView.map((j) => j.id)
+                      )
+                    }
+                  >
+                    {selectedReadyJobs.length === readyInView.length ? "Clear Selection" : `Select Ready (${readyInView.length})`}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn sm primary"
+                    disabled={selectedReadyJobs.length === 0 || !gmail?.connected}
+                    onClick={() => setBatchModalOpen(true)}
+                  >
+                    Batch Send ({selectedReadyJobs.length})
+                  </button>
+                </>
+              ) : !isPro ? (
+                <button
+                  type="button"
+                  className="btn sm secondary"
+                  onClick={() => {
+                    notify("Batch Queue Send is included in Pro Career Agent.", "info");
+                    onOpenBilling?.();
+                  }}
+                >
+                  Batch Send (Pro)
+                </button>
+              ) : null
+            )}
             <button type="button" className="btn sm secondary" onClick={handleExportCsv}>
               Export CSV {!usage?.csv_export && "(Pro)"}
             </button>
@@ -419,10 +532,19 @@ export function PipelineView({ jobs, resumes, usage, health, gmail, onRefresh, n
         <div className="stack-sm">
           {filtered.map((j) => {
             const detail = openId === j.id && selectedJobDetail ? selectedJobDetail : j;
+            const canBatchCheck = batchEnabled && j.status === "READY_FOR_REVIEW" && Boolean(j.recruiter_email);
             return (
               <article key={j.id} className="glass-card">
                 <div className="job-head">
                   <div className="job-summary">
+                    {canBatchCheck && (
+                      <input
+                        type="checkbox"
+                        aria-label={`Select ${j.role || j.filename}`}
+                        checked={selectedIds.includes(j.id)}
+                        onChange={() => toggleSelect(j.id)}
+                      />
+                    )}
                     <ProtectedImage src={j.image_url} alt="Screenshot thumbnail" className="thumb" />
                     <div>
                       <strong>{j.role || j.filename}</strong>
@@ -474,6 +596,21 @@ export function PipelineView({ jobs, resumes, usage, health, gmail, onRefresh, n
             if (openId === sendModalJob.id) {
               setSelectedJobDetail(await api.getJob(sendModalJob.id));
             }
+          }}
+          notify={notify}
+        />
+      )}
+
+      {batchModalOpen && (
+        <BatchSendModal
+          selectedJobs={selectedReadyJobs}
+          health={health}
+          gmail={gmail}
+          onClose={() => setBatchModalOpen(false)}
+          onDone={async () => {
+            setBatchModalOpen(false);
+            setSelectedIds([]);
+            await onRefresh();
           }}
           notify={notify}
         />
@@ -577,7 +714,24 @@ export function ResumeLibraryView({ resumes, usage, onRefresh, notify }) {
   );
 }
 
-export function IntegrationsView({ gmail, modelInfo, health, onRefresh, notify }) {
+function ToggleSwitch({ checked, disabled, onChange, label }) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={Boolean(checked)}
+      aria-label={label}
+      disabled={disabled}
+      className={`switch-btn ${checked ? "on" : ""}`}
+      onClick={() => onChange(!checked)}
+    >
+      <span className="switch-knob" />
+    </button>
+  );
+}
+
+export function IntegrationsView({ gmail, modelInfo, health, usage, prefs, onUpdatePref, onOpenBilling, onRefresh, notify }) {
+  const isPro = usage?.plan === "pro";
   return (
     <div className="grid-2">
       <section className="glass-card">
@@ -588,7 +742,7 @@ export function IntegrationsView({ gmail, modelInfo, health, onRefresh, notify }
           </span>
         </div>
         <p className="muted" style={{ marginTop: 10 }}>
-          Scope: <code>https://www.googleapis.com/auth/gmail.send</code>. Tokens are encrypted at rest with Fernet and bound to your account only.
+          Least-privilege sending permission (`gmail.send`). Credentials are encrypted per account and can be revoked anytime.
         </p>
         {gmail?.google_email && (
           <p className="muted">Account: <strong>{gmail.google_email}</strong></p>
@@ -626,17 +780,67 @@ export function IntegrationsView({ gmail, modelInfo, health, onRefresh, notify }
       </section>
 
       <section className="glass-card">
-        <h2 style={{ marginTop: 0 }}>Safety & AI Model Routing</h2>
-        <div className="stack-sm">
-          <div className="glass-inset">
-            <strong>Delivery Mode:</strong>{" "}
-            {health?.dry_run ? "DRY_RUN=true (Live recruiter sends locked; Test Send active)" : "Live Mode (Explicit approval required)"}
+        <div className="card-head">
+          <h2 style={{ margin: 0 }}>Delivery &amp; Workspace Controls</h2>
+          <span className={`pill ${health?.dry_run ? "warn" : "ok"}`}>
+            {health?.dry_run ? "Sandbox Mode" : "Live Delivery"}
+          </span>
+        </div>
+        <div className="stack-sm" style={{ marginTop: 14 }}>
+          <div className="glass-inset control-row">
+            <div>
+              <strong>Human Approval Before Sending</strong>
+              <div className="muted">Protects your Gmail account from accidental or unverified sends.</div>
+            </div>
+            <span className="pill ok">Always ON</span>
           </div>
-          <div className="glass-inset">
-            <strong>Autopilot Policy:</strong> Permanently disabled (`AUTOPILOT_ENABLED=false`)
+
+          <div className="glass-inset control-row">
+            <div>
+              <strong>Pre-Send Test Reminder</strong>
+              <div className="muted">Remind to run a safe inbox preview before emailing a new recruiter.</div>
+            </div>
+            <ToggleSwitch
+              label="Toggle pre-send test reminder"
+              checked={prefs?.testReminder ?? true}
+              onChange={(val) => {
+                onUpdatePref?.("testReminder", val);
+                notify(`Pre-send test reminder ${val ? "enabled" : "disabled"}.`);
+              }}
+            />
           </div>
-          <div className="glass-inset">
-            <strong>Active Gemini Model:</strong> {modelInfo ? `${modelInfo.provider} · ${modelInfo.model} (${modelInfo.tier} tier)` : "Loading..."}
+
+          <div className="glass-inset control-row">
+            <div>
+              <strong>Batch Review &amp; Send Queue {isPro ? "" : "(Pro)"}</strong>
+              <div className="muted">
+                {isPro
+                  ? "Select multiple verified drafts in Pipeline and send together with one review."
+                  : "Approve and send multiple verified applications together with Pro Career Agent."}
+              </div>
+            </div>
+            {isPro ? (
+              <ToggleSwitch
+                label="Toggle Pro batch review mode"
+                checked={prefs?.batchMode ?? true}
+                onChange={(val) => {
+                  onUpdatePref?.("batchMode", val);
+                  notify(`Batch review queue ${val ? "enabled" : "disabled"}.`);
+                }}
+              />
+            ) : (
+              <button type="button" className="btn sm primary" onClick={onOpenBilling}>
+                Upgrade
+              </button>
+            )}
+          </div>
+
+          <div className="glass-inset control-row">
+            <div>
+              <strong>AI Processing Tier</strong>
+              <div className="muted">Optimized automatically for your active subscription plan.</div>
+            </div>
+            <span className="pill info">{modelInfo?.tier === "paid" ? "Priority AI Engine" : "Standard AI Engine"}</span>
           </div>
         </div>
       </section>
@@ -687,7 +891,7 @@ export function BillingView({ plans, usage, history, onRefresh, notify }) {
     <div className="stack">
       <div className="glass-card card-head">
         <div>
-          <h2 style={{ margin: 0 }}>Subscription & Billing (Razorpay Test Mode)</h2>
+          <h2 style={{ margin: 0 }}>Subscription &amp; Billing</h2>
           <p className="muted" style={{ margin: "4px 0 0" }}>
             Current plan: <strong>{usage?.plan_name}</strong>
             {usage?.subscription?.expires_at && ` · Valid until ${new Date(usage.subscription.expires_at).toLocaleDateString()}`}
@@ -741,11 +945,12 @@ export function BillingView({ plans, usage, history, onRefresh, notify }) {
               </div>
               <div className="plan-price">{p.billing_label}</div>
               <ul className="plan-features">
-                <li>✓ {p.daily_ai_limit} AI extractions / day ({p.monthly_ai_limit} / {p.duration_days === 7 ? "pass" : "month"})</li>
-                <li>✓ {p.daily} emails / day ({p.monthly} / {p.duration_days === 7 ? "pass" : "month"})</li>
+                <li>✓ {p.daily_ai_limit} AI extractions / day ({p.monthly_ai_limit} / {p.duration_days === 7 ? "7 days" : "month"})</li>
+                <li>✓ {p.daily} emails / day ({p.monthly} / {p.duration_days === 7 ? "7 days" : "month"})</li>
                 <li>✓ {p.resume_limit ?? "Unlimited"} PDF resume(s)</li>
                 <li>✓ Tones: {p.allowed_tones.join(", ")}</li>
-                <li>✓ Model tier: {p.model_tier}</li>
+                <li>✓ {p.model_tier === "paid" ? "Priority AI matching & drafting" : "Standard AI matching"}</li>
+                <li>{p.id === "pro" ? "✓ Batch approve & send queue" : "— Individual send approval"}</li>
                 <li>{p.csv_export ? "✓ CSV export included" : "— No CSV export"}</li>
               </ul>
               {p.id !== "free" && (
@@ -844,36 +1049,42 @@ export function ProfileSettingsView({ user, profile, onRefresh, notify }) {
   );
 }
 
-export function RoadmapView() {
-  const planned = [
-    ["Conversational AI Career Copilot", "Interactive chat grounded in your resume library and tracked applications."],
-    ["Voice Career Assistant", "Hands-free interview prep and application status briefing."],
-    ["Smart Follow-Up Recommendations", "Suggest polite follow-up drafts 5–7 days after an approved send."],
-    ["Calendar & Deadline Intelligence", "Extract application deadlines from screenshots and sync reminders."],
-    ["Browser Extension & Installable PWA", "One-click screenshot capture directly from job boards and mobile share sheets."],
-    ["Notification Center", "Unified in-app alerts for extraction completion, delivery checks, and quota thresholds."],
-  ];
+export function LegalDocumentView({ path }) {
+  const clean = path.replace(/\/+$/, "");
+  const isTerms = clean === "/terms";
+  const isRefund = clean === "/refund";
   return (
-    <div className="glass-card">
-      <div className="card-head">
-        <div>
-          <h2 style={{ margin: 0 }}>Apliora AI Product Roadmap</h2>
-          <p className="muted" style={{ margin: "4px 0 0" }}>
-            Upcoming capabilities planned for progressive rollout. Items below are not yet active in this release.
-          </p>
+    <div className="legal-page">
+      <article className="glass-card legal-card stack">
+        <div className="card-head">
+          <h1 style={{ margin: 0 }}>
+            {isTerms
+              ? "Terms of Service — Apliora AI"
+              : isRefund
+              ? "Cancellation & Refund Policy — Apliora AI"
+              : "Privacy Policy — Apliora AI"}
+          </h1>
+          <a href="/" className="btn sm secondary">← Back to Apliora AI</a>
         </div>
-        <span className="pill warn">Roadmap Preview</span>
-      </div>
-
-      <div className="feature-grid" style={{ marginTop: 16 }}>
-        {planned.map(([title, desc]) => (
-          <div key={title} className="glass-inset">
-            <span className="chip roadmap" style={{ marginBottom: 8, display: "inline-block" }}>Planned</span>
-            <h3 style={{ margin: "4px 0 6px" }}>{title}</h3>
-            <p className="muted" style={{ margin: 0 }}>{desc}</p>
+        {isTerms ? (
+          <div className="stack-sm muted">
+            <p>Apliora AI, a product by Agentic Data Labs (<code>apliora.agenticdatalabs.in</code>), is an AI-assisted career application workspace.</p>
+            <p>You retain full ownership of your uploaded PDF resumes, job screenshots, and outreach messages. You are responsible for reviewing every recipient address, subject line, body, and attachment prior to approving Gmail delivery.</p>
+            <p>Plan quotas (daily AI extractions, email sends, and pass validity) are enforced per active subscription tier. Paid plans can be cancelled anytime from Subscription &amp; Billing.</p>
           </div>
-        ))}
-      </div>
+        ) : isRefund ? (
+          <div className="stack-sm muted">
+            <p>Subscriptions and 7-day Sprint Passes on Apliora AI activate immediately upon verified Razorpay payment.</p>
+            <p>You can cancel recurring plans anytime from Subscription &amp; Billing to prevent future charges. If you experience a duplicate charge or technical billing error, email <a href="mailto:hello@agenticdatalabs.in">hello@agenticdatalabs.in</a> with your Razorpay Order ID within 7 days for review.</p>
+          </div>
+        ) : (
+          <div className="stack-sm muted">
+            <p>Apliora AI by Agentic Data Labs (<code>apliora.agenticdatalabs.in</code>) stores only the account details, candidate profile, PDF resumes, job screenshots, and drafts you upload.</p>
+            <p><strong>Google Gmail API Limited Use:</strong> When you connect Gmail, Apliora AI requests only <code>https://www.googleapis.com/auth/gmail.send</code> to deliver emails you explicitly review and approve. We never read your inbox, sell your data, or send unattended emails. OAuth tokens are encrypted at rest and can be disconnected anytime.</p>
+            <p><strong>AI &amp; Billing:</strong> Screenshots and resumes are processed via Google Gemini solely for extraction, matching, and drafting. Payments are processed by Razorpay; we never store card or banking credentials.</p>
+          </div>
+        )}
+      </article>
     </div>
   );
 }

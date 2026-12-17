@@ -1,16 +1,16 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, resolveApiUrl, setStoredToken } from "./api";
+import { api, setStoredToken } from "./api";
 import AuthModal from "./components/AuthModal";
 import BrandLogo from "./components/BrandLogo";
 import {
   BillingView,
   IntegrationsView,
   JobAnalysisView,
+  LegalDocumentView,
   OverviewView,
   PipelineView,
   ProfileSettingsView,
   ResumeLibraryView,
-  RoadmapView,
 } from "./components/DashboardViews";
 import LandingPage from "./components/LandingPage";
 
@@ -22,8 +22,16 @@ const NAV_ITEMS = [
   ["integrations", "Integrations", "⇄"],
   ["billing", "Subscription & Billing", "◇"],
   ["settings", "Profile & Settings", "⚙"],
-  ["roadmap", "Roadmap", "◌"],
 ];
+
+const PREFS_KEY = "apliora_workspace_prefs";
+function loadPrefs() {
+  try {
+    return { testReminder: true, batchMode: true, ...JSON.parse(localStorage.getItem(PREFS_KEY) || "{}") };
+  } catch {
+    return { testReminder: true, batchMode: true };
+  }
+}
 
 export default function App() {
   const [user, setUser] = useState(null);
@@ -44,7 +52,20 @@ export default function App() {
   const [profile, setProfile] = useState("");
   const [analytics, setAnalytics] = useState(null);
   const [billingHistory, setBillingHistory] = useState({ payments: [], subscriptions: [] });
+  const [prefs, setPrefs] = useState(loadPrefs);
   const [toast, setToast] = useState(null);
+
+  const updatePref = useCallback((key, val) => {
+    setPrefs((prev) => {
+      const next = { ...prev, [key]: val };
+      try {
+        localStorage.setItem(PREFS_KEY, JSON.stringify(next));
+      } catch {
+        /* ignore storage restrictions */
+      }
+      return next;
+    });
+  }, []);
 
   const notify = useCallback((text, kind = "info") => {
     setToast({ text, kind, id: Date.now() });
@@ -145,6 +166,11 @@ export default function App() {
     notify("Signed out.");
   };
 
+  const cleanPath = (typeof window !== "undefined" ? window.location.pathname : "/").replace(/\/+$/, "") || "/";
+  if (["/privacy", "/terms", "/refund"].includes(cleanPath)) {
+    return <LegalDocumentView path={cleanPath} />;
+  }
+
   if (!authChecked) {
     return (
       <div className="boot-screen">
@@ -234,8 +260,9 @@ export default function App() {
 
           {!sidebarCollapsed && (
             <div className="legal-mini">
-              <a href={resolveApiUrl("/privacy")} target="_blank" rel="noreferrer">Privacy</a>
-              <a href={resolveApiUrl("/terms")} target="_blank" rel="noreferrer">Terms</a>
+              <a href="/privacy" target="_blank" rel="noreferrer">Privacy</a>
+              <a href="/terms" target="_blank" rel="noreferrer">Terms</a>
+              <a href="/refund" target="_blank" rel="noreferrer">Refund</a>
             </div>
           )}
         </div>
@@ -257,11 +284,9 @@ export default function App() {
 
           <div className="topbar-badges">
             <span className={`pill ${health?.dry_run ? "warn" : "ok"}`}>
-              {health?.dry_run ? "DRY_RUN=true (Safe Mode)" : "Live Mode (Approval Required)"}
+              {health?.dry_run ? "Sandbox Mode" : "Verified Delivery"}
             </span>
-            {modelInfo && (
-              <span className="pill info">{modelInfo.provider} · {modelInfo.model}</span>
-            )}
+            <span className="pill info">{usage?.plan_name || "Free Starter"}</span>
             <span className={`pill ${gmail?.connected ? "ok" : "warn"}`}>
               {gmail?.connected ? `Gmail: ${gmail.google_email || "Connected"}` : "Gmail Disconnected"}
             </span>
@@ -318,7 +343,9 @@ export default function App() {
               usage={usage}
               health={health}
               gmail={gmail}
+              prefs={prefs}
               onRefresh={() => refreshWorkspace(false)}
+              onOpenBilling={() => setTab("billing")}
               notify={notify}
             />
           )}
@@ -337,6 +364,10 @@ export default function App() {
               gmail={gmail}
               modelInfo={modelInfo}
               health={health}
+              usage={usage}
+              prefs={prefs}
+              onUpdatePref={updatePref}
+              onOpenBilling={() => setTab("billing")}
               onRefresh={() => refreshWorkspace(false)}
               notify={notify}
             />
@@ -363,8 +394,6 @@ export default function App() {
               notify={notify}
             />
           )}
-
-          {tab === "roadmap" && <RoadmapView />}
         </main>
       </div>
 

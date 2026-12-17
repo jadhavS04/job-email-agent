@@ -316,7 +316,7 @@ def test_razorpay_order_verify_webhook_idempotency_and_pro_features(client, monk
     assert client.get("/api/jobs/export/csv", headers=headers).status_code == 200
 
     # Webhook signature forgery rejected, valid webhook is idempotent
-    wh_body = json.dumps({"event": "payment.captured", "payload": {"payment": {"entity": {"id": "pay_1", "order_id": "order_test_999", "amount": 24900}}}}).encode()
+    wh_body = json.dumps({"event": "payment.captured", "payload": {"payment": {"entity": {"id": "pay_1", "order_id": "order_test_999", "amount": 34900}}}}).encode()
     assert client.post("/api/billing/razorpay/webhook", content=wh_body, headers={"X-Razorpay-Signature": "forged"}).status_code == 400
 
     wh_sig = hmac.new(b"whsec_test_123", wh_body, hashlib.sha256).hexdigest()
@@ -591,7 +591,7 @@ def test_readiness_legal_pages_storage_s3_and_refund_reconcile(client, monkeypat
         def create(self, payload):
             return {"id": "order_ref_1", "amount": payload["amount"], "currency": "INR"}
         def payments(self, order_id):
-            return {"items": [{"id": "pay_rec_1", "status": "captured", "amount": 4900}]}
+            return {"items": [{"id": "pay_rec_1", "status": "captured", "amount": 7900}]}
 
     class FakeRzpClient:
         def __init__(self, auth):

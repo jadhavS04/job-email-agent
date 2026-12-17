@@ -23,7 +23,7 @@ services:
       - key: FREE_DAILY_AI_CREDITS
         value: "5"
       - key: FREE_MONTHLY_AI_CREDITS
-        value: "50"
+        value: "20"
       - key: STORAGE_BACKEND
         value: s3
       - key: S3_REGION
