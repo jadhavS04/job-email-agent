@@ -1,6 +1,6 @@
-# Job Email Agent — Multi-User SaaS Workspace
+# Apliora AI — Your Career. Intelligently in Motion.
 
-An AI-powered job application assistant built with **FastAPI**, **React + Vite**, **Google Gemini**, **Per-User Gmail OAuth (`gmail.send`)**, **PDF Resume Matching**, and **Razorpay Test-Mode Billing**.
+An AI-powered career application workspace built with **FastAPI**, **React + Vite**, **Google Gemini**, **Per-User Gmail OAuth (`gmail.send`)**, **PDF Resume Matching**, and **Razorpay Test-Mode Billing**.
 
 ## Core Workflow
 

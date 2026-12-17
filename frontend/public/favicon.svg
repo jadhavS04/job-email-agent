@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="aplioraGrad" x1="8" y1="8" x2="56" y2="56" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#7C3AED"/>
+      <stop offset="55%" stop-color="#3B82F6"/>
+      <stop offset="100%" stop-color="#22D3EE"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="56" height="56" rx="16" fill="#0B1120"/>
+  <rect x="5" y="5" width="54" height="54" rx="15" stroke="url(#aplioraGrad)" stroke-opacity="0.45" stroke-width="2"/>
+  <path d="M32 14L49 48H40.5L32 30.5L23.5 48H15L32 14Z" fill="url(#aplioraGrad)"/>
+  <path d="M23 39.5H41" stroke="#22D3EE" stroke-width="2.8" stroke-linecap="round"/>
+  <circle cx="48" cy="18" r="3" fill="#22D3EE"/>
+</svg>

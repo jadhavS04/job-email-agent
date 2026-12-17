@@ -1,0 +1,879 @@
+import { useEffect, useState } from "react";
+import { api, fetchProtectedBlobUrl } from "../api";
+import JobReviewEditor, { ProtectedImage, SendApprovalModal } from "./JobReviewEditor";
+
+const STATUS_FILTERS = [
+  { key: "ALL", label: "All" },
+  { key: "READY_FOR_REVIEW", label: "Ready to Review" },
+  { key: "NEEDS_REVIEW", label: "Needs Attention" },
+  { key: "SENT", label: "Sent" },
+  { key: "FAILED", label: "Failed" },
+  { key: "DELIVERY_UNCERTAIN", label: "Uncertain" },
+  { key: "SKIPPED", label: "Skipped" },
+];
+
+function loadRazorpayScript() {
+  return new Promise((resolve) => {
+    if (window.Razorpay) {
+      resolve(true);
+      return;
+    }
+    const script = document.createElement("script");
+    script.src = "https://checkout.razorpay.com/v1/checkout.js";
+    script.onload = () => resolve(true);
+    script.onerror = () => resolve(false);
+    document.body.appendChild(script);
+  });
+}
+
+function Meter({ label, used, limit }) {
+  const pct = limit ? Math.min(100, Math.round((used / limit) * 100)) : 0;
+  return (
+    <div className="meter-row">
+      <div className="meter-labels">
+        <span>{label}</span>
+        <strong>{used ?? 0} / {limit ?? "∞"}</strong>
+      </div>
+      <div className="progress-track">
+        <div className="progress-fill" style={{ width: `${pct}%` }} />
+      </div>
+    </div>
+  );
+}
+
+function ProtectedPdfModal({ url, onClose }) {
+  const [blobUrl, setBlobUrl] = useState("");
+  const [err, setErr] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    let created = "";
+    fetchProtectedBlobUrl(url)
+      .then((u) => {
+        if (!active) {
+          URL.revokeObjectURL(u);
+          return;
+        }
+        created = u;
+        setBlobUrl(u);
+      })
+      .catch((e) => {
+        if (active) setErr(e.message);
+      });
+    return () => {
+      active = false;
+      if (created) URL.revokeObjectURL(created);
+    };
+  }, [url]);
+
+  return (
+    <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Resume Preview" onClick={onClose}>
+      <div className="modal" style={{ maxWidth: 880 }} onClick={(e) => e.stopPropagation()}>
+        <div className="modal-head">
+          <h3 style={{ margin: 0 }}>Resume Attachment Preview</h3>
+          <button type="button" className="btn ghost sm" onClick={onClose}>✕</button>
+        </div>
+        {err ? (
+          <div className="alert danger" style={{ marginTop: 12 }}>{err}</div>
+        ) : !blobUrl ? (
+          <div className="skeleton-box" style={{ height: 420, marginTop: 12 }} />
+        ) : (
+          <iframe
+            src={blobUrl}
+            title="Resume Preview"
+            style={{ width: "100%", height: "70vh", border: "1px solid var(--border)", borderRadius: 10, marginTop: 12 }}
+          />
+        )}
+      </div>
+    </div>
+  );
+}
+
+export function OverviewView({ loading, jobs, usage, analytics, resumes, profile, onNavigate }) {
+  if (loading) {
+    return (
+      <div className="stack">
+        <div className="kpi-grid">
+          {[1, 2, 3, 4, 5].map((i) => <div key={i} className="glass-card skeleton-box" style={{ height: 92 }} />)}
+        </div>
+        <div className="grid-2">
+          <div className="glass-card skeleton-box" style={{ height: 260 }} />
+          <div className="glass-card skeleton-box" style={{ height: 260 }} />
+        </div>
+      </div>
+    );
+  }
+
+  const ready = jobs.filter((j) => j.status === "READY_FOR_REVIEW").length;
+  const sent = jobs.filter((j) => j.status === "SENT").length;
+  const attention = jobs.filter((j) => ["NEEDS_REVIEW", "FAILED", "DELIVERY_UNCERTAIN", "RETRY_REQUIRED"].includes(j.status)).length;
+  const scored = jobs.filter((j) => typeof j.match_score === "number");
+  const avgScore = scored.length ? Math.round(scored.reduce((a, b) => a + b.match_score, 0) / scored.length) : "—";
+  const breakdown = Object.entries(analytics?.status_breakdown || {});
+
+  return (
+    <div className="stack">
+      {!profile.trim() && resumes.length === 0 && (
+        <div className="alert warn" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10 }}>
+          <span>Upload a PDF resume or complete your Candidate Profile before running job analysis.</span>
+          <button type="button" className="btn sm primary" onClick={() => onNavigate("resumes")}>
+            Open Resume Library
+          </button>
+        </div>
+      )}
+
+      <section className="kpi-grid">
+        <div className="glass-card kpi"><span className="kpi-value">{jobs.length}</span><span className="muted">Total Applications</span></div>
+        <div className="glass-card kpi"><span className="kpi-value">{ready}</span><span className="muted">Drafts Ready</span></div>
+        <div className="glass-card kpi"><span className="kpi-value">{sent}</span><span className="muted">Sent via Gmail</span></div>
+        <div className="glass-card kpi"><span className="kpi-value">{attention}</span><span className="muted">Needs Attention</span></div>
+        <div className="glass-card kpi"><span className="kpi-value">{avgScore === "—" ? "—" : `${avgScore}%`}</span><span className="muted">Avg Resume Fit</span></div>
+      </section>
+
+      <div className="grid-2">
+        <section className="glass-card">
+          <div className="card-head">
+            <h2 style={{ margin: 0 }}>AI Credits & Quota Usage</h2>
+            <span className="pill info">{usage?.plan_name || "Free Starter"}</span>
+          </div>
+          <div className="stack-sm" style={{ marginTop: 14 }}>
+            <Meter label="Daily AI extraction credits" used={usage?.daily_ai_used ?? 0} limit={usage?.daily_ai_limit ?? 5} />
+            <Meter label="Period AI extraction credits" used={usage?.monthly_ai_used ?? 0} limit={usage?.monthly_ai_limit ?? 50} />
+            <Meter label="Daily email sends" used={usage?.daily_used ?? 0} limit={usage?.daily_limit ?? 5} />
+            <Meter label="Period email sends" used={usage?.monthly_used ?? 0} limit={usage?.monthly_limit ?? 150} />
+          </div>
+          <p className="muted" style={{ marginTop: 12 }}>
+            Month AI tokens: <strong>{usage?.ai_tokens_month ?? 0}</strong> · Est. AI cost: <strong>${usage?.ai_cost_usd ?? 0}</strong>
+          </p>
+        </section>
+
+        <section className="glass-card">
+          <div className="card-head">
+            <h2 style={{ margin: 0 }}>Pipeline Distribution</h2>
+            <button type="button" className="btn sm secondary" onClick={() => onNavigate("analyze")}>
+              + Analyze Job
+            </button>
+          </div>
+          {breakdown.length === 0 ? (
+            <div className="empty-state">
+              <p className="muted">No job screenshots analyzed yet.</p>
+              <button type="button" className="btn primary sm" onClick={() => onNavigate("analyze")}>
+                Upload First Screenshot
+              </button>
+            </div>
+          ) : (
+            <div className="stack-sm" style={{ marginTop: 14 }}>
+              {breakdown.map(([status, count]) => (
+                <Meter key={status} label={status} used={count} limit={jobs.length || 1} />
+              ))}
+            </div>
+          )}
+        </section>
+      </div>
+
+      <section className="glass-card">
+        <div className="card-head">
+          <h2 style={{ margin: 0 }}>Recent Applications</h2>
+          <button type="button" className="btn sm secondary" onClick={() => onNavigate("pipeline")}>
+            Open Full Pipeline
+          </button>
+        </div>
+        {jobs.length === 0 ? (
+          <p className="muted" style={{ marginTop: 12 }}>Your recent job analyses and drafted emails will appear here.</p>
+        ) : (
+          <div className="table-wrap" style={{ marginTop: 12 }}>
+            <table>
+              <thead>
+                <tr><th>Role</th><th>Company</th><th>Recruiter</th><th>Match</th><th>Status</th></tr>
+              </thead>
+              <tbody>
+                {jobs.slice(0, 6).map((j) => (
+                  <tr key={j.id}>
+                    <td>{j.role || j.filename}</td>
+                    <td>{j.company || "—"}</td>
+                    <td>{j.recruiter_email || "Missing"}</td>
+                    <td>{typeof j.match_score === "number" ? `${j.match_score}%` : "—"}</td>
+                    <td><span className={`pill ${j.status}`}>{j.status}</span></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}
+
+export function JobAnalysisView({ jobs, resumes, usage, onUploaded, onOpenPipeline, notify }) {
+  const [selectedFiles, setSelectedFiles] = useState([]);
+  const [resumeId, setResumeId] = useState("");
+  const [tone, setTone] = useState("formal");
+  const [drag, setDrag] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [lastResult, setLastResult] = useState(null);
+
+  const activeResume = resumes.find((r) => r.is_active) || resumes[0];
+  const effectiveResumeId = resumeId || activeResume?.id || "";
+  const inProgress = jobs.filter((j) => ["QUEUED", "EXTRACTING", "GENERATING"].includes(j.status));
+
+  const handleUpload = async (e) => {
+    e.preventDefault();
+    if (!selectedFiles.length) return;
+    setUploading(true);
+    try {
+      const res = await api.uploadScreenshots(selectedFiles, effectiveResumeId || null, tone);
+      setLastResult(res);
+      setSelectedFiles([]);
+      await onUploaded(`Queued ${res.uploaded} screenshot(s); skipped ${res.skipped.length}.`);
+    } catch (err) {
+      notify(err.message, "error");
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  return (
+    <div className="stack">
+      <section className="glass-card">
+        <div className="card-head">
+          <div>
+            <h2 style={{ margin: 0 }}>Job Screenshot Analysis</h2>
+            <p className="muted" style={{ margin: "4px 0 0" }}>
+              Upload PNG, JPG, or WEBP captures (max {usage?.max_batch_upload ?? 5} files per batch on {usage?.plan_name || "Free Starter"}).
+            </p>
+          </div>
+          <span className="pill info">
+            AI Credits Today: {usage?.daily_ai_used ?? 0}/{usage?.daily_ai_limit ?? 5}
+          </span>
+        </div>
+
+        <form onSubmit={handleUpload} style={{ marginTop: 16 }}>
+          <label
+            className={`dropzone ${drag ? "over" : ""}`}
+            onDragOver={(e) => { e.preventDefault(); setDrag(true); }}
+            onDragLeave={() => setDrag(false)}
+            onDrop={(e) => { e.preventDefault(); setDrag(false); setSelectedFiles([...e.dataTransfer.files]); }}
+          >
+            <input
+              type="file"
+              multiple
+              accept="image/png,image/jpeg,image/webp"
+              style={{ display: "none" }}
+              onChange={(e) => setSelectedFiles([...e.target.files])}
+            />
+            <strong>
+              {selectedFiles.length
+                ? `${selectedFiles.length} screenshot(s) ready`
+                : "Drop job screenshots here or click to browse"}
+            </strong>
+            <div className="muted" style={{ marginTop: 6 }}>
+              {selectedFiles.map((f) => f.name).join(", ") || "LinkedIn, WhatsApp, X, Naukri, or company career screenshots"}
+            </div>
+          </label>
+
+          <div className="grid-2" style={{ marginTop: 14 }}>
+            <div className="field">
+              <label>Resume Profile for Matching</label>
+              <select value={effectiveResumeId} onChange={(e) => setResumeId(e.target.value)}>
+                <option value="">Candidate profile text only</option>
+                {resumes.map((r) => (
+                  <option key={r.id} value={r.id}>{r.filename} {r.is_active ? "(Default)" : ""}</option>
+                ))}
+              </select>
+            </div>
+            <div className="field">
+              <label>Email Draft Tone</label>
+              <select value={tone} onChange={(e) => setTone(e.target.value)}>
+                {(usage?.allowed_tones || ["formal"]).map((t) => (
+                  <option key={t} value={t}>{t.charAt(0).toUpperCase() + t.slice(1)}</option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div className="actions-row">
+            <button type="submit" className="btn primary" disabled={uploading || selectedFiles.length === 0}>
+              {uploading ? "Uploading & Queuing..." : "Analyze & Draft"}
+            </button>
+            <button type="button" className="btn secondary" onClick={onOpenPipeline}>
+              Review Drafts in Pipeline
+            </button>
+          </div>
+        </form>
+
+        {lastResult && lastResult.skipped?.length > 0 && (
+          <div className="alert warn" style={{ marginTop: 14 }}>
+            <strong>Skipped files ({lastResult.skipped.length}):</strong>
+            <ul style={{ margin: "6px 0 0", paddingLeft: 18 }}>
+              {lastResult.skipped.slice(0, 8).map((s, i) => (
+                <li key={`${s.filename}-${i}`}>{s.filename}: {s.reason}</li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </section>
+
+      <section className="glass-card">
+        <h3 style={{ marginTop: 0 }}>Active Processing Queue ({inProgress.length})</h3>
+        {inProgress.length === 0 ? (
+          <p className="muted">No screenshots currently queued. Completed analyses appear in Email Drafts & Pipeline.</p>
+        ) : (
+          <div className="stack-sm">
+            {inProgress.map((j) => (
+              <div key={j.id} className="glass-inset" style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                <span>{j.filename}</span>
+                <span className="pill info">{j.status}</span>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}
+
+export function PipelineView({ jobs, resumes, usage, health, gmail, onRefresh, notify }) {
+  const [statusFilter, setStatusFilter] = useState("ALL");
+  const [search, setSearch] = useState("");
+  const [openId, setOpenId] = useState(null);
+  const [selectedJobDetail, setSelectedJobDetail] = useState(null);
+  const [sendModalJob, setSendModalJob] = useState(null);
+  const [resumePreviewUrl, setResumePreviewUrl] = useState("");
+
+  const filtered = jobs.filter((j) => {
+    if (statusFilter !== "ALL" && j.status !== statusFilter) return false;
+    if (search.trim()) {
+      const q = search.trim().toLowerCase();
+      const hay = `${j.company} ${j.role} ${j.recruiter_email} ${j.filename}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+
+  const toggleOpen = async (jobId) => {
+    if (openId === jobId) {
+      setOpenId(null);
+      setSelectedJobDetail(null);
+      return;
+    }
+    setOpenId(jobId);
+    try {
+      setSelectedJobDetail(await api.getJob(jobId));
+    } catch (err) {
+      notify(err.message, "error");
+    }
+  };
+
+  const handleExportCsv = async () => {
+    try {
+      const blob = await api.exportCsv();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "apliora_applications.csv";
+      a.click();
+      URL.revokeObjectURL(url);
+      notify("CSV exported.", "success");
+    } catch (err) {
+      notify(err.message, "error");
+    }
+  };
+
+  return (
+    <div className="stack">
+      <div className="glass-card">
+        <div className="filter-bar">
+          <div className="filter-pills">
+            {STATUS_FILTERS.map((f) => (
+              <button
+                key={f.key}
+                type="button"
+                className={`filter-pill ${statusFilter === f.key ? "active" : ""}`}
+                onClick={() => setStatusFilter(f.key)}
+              >
+                {f.label}
+              </button>
+            ))}
+          </div>
+
+          <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+            <input
+              placeholder="Search company, role, email..."
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              className="search-input"
+            />
+            <button type="button" className="btn sm secondary" onClick={handleExportCsv}>
+              Export CSV {!usage?.csv_export && "(Pro)"}
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {filtered.length === 0 ? (
+        <div className="glass-card empty-state">
+          <p className="muted">No applications match your current filter.</p>
+        </div>
+      ) : (
+        <div className="stack-sm">
+          {filtered.map((j) => {
+            const detail = openId === j.id && selectedJobDetail ? selectedJobDetail : j;
+            return (
+              <article key={j.id} className="glass-card">
+                <div className="job-head">
+                  <div className="job-summary">
+                    <ProtectedImage src={j.image_url} alt="Screenshot thumbnail" className="thumb" />
+                    <div>
+                      <strong>{j.role || j.filename}</strong>
+                      <div className="muted">
+                        {j.company || "Company unknown"} · {j.recruiter_email || "No verified recruiter email"} ·{" "}
+                        {j.location || "Location unspecified"}
+                      </div>
+                    </div>
+                  </div>
+                  <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                    <span className="pill">Match: {typeof j.match_score === "number" ? `${j.match_score}/100` : "—"}</span>
+                    <span className={`pill ${j.status}`}>{j.status}</span>
+                    <button type="button" className="btn sm secondary" onClick={() => toggleOpen(j.id)}>
+                      {openId === j.id ? "Close" : "Review & Edit"}
+                    </button>
+                  </div>
+                </div>
+
+                {openId === j.id && (
+                  <JobReviewEditor
+                    key={`${detail.id}-${detail.updated_at}`}
+                    job={detail}
+                    resumes={resumes}
+                    usage={usage}
+                    gmail={gmail}
+                    onPreviewResume={(url) => setResumePreviewUrl(url)}
+                    onOpenSendModal={(updatedJob) => setSendModalJob(updatedJob)}
+                    onRefresh={async () => {
+                      await onRefresh();
+                      setSelectedJobDetail(await api.getJob(j.id));
+                    }}
+                    notify={notify}
+                  />
+                )}
+              </article>
+            );
+          })}
+        </div>
+      )}
+
+      {sendModalJob && (
+        <SendApprovalModal
+          job={sendModalJob}
+          health={health}
+          onClose={() => setSendModalJob(null)}
+          onSent={async () => {
+            setSendModalJob(null);
+            await onRefresh();
+            if (openId === sendModalJob.id) {
+              setSelectedJobDetail(await api.getJob(sendModalJob.id));
+            }
+          }}
+          notify={notify}
+        />
+      )}
+
+      {resumePreviewUrl && <ProtectedPdfModal url={resumePreviewUrl} onClose={() => setResumePreviewUrl("")} />}
+    </div>
+  );
+}
+
+export function ResumeLibraryView({ resumes, usage, onRefresh, notify }) {
+  const [busy, setBusy] = useState(false);
+  const [previewUrl, setPreviewUrl] = useState("");
+
+  const handleResumeUpload = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setBusy(true);
+    try {
+      await api.uploadResume(file);
+      notify("PDF resume uploaded and parsed.", "success");
+      await onRefresh();
+    } catch (err) {
+      notify(err.message, "error");
+    } finally {
+      setBusy(false);
+      e.target.value = "";
+    }
+  };
+
+  return (
+    <div className="stack">
+      <section className="glass-card">
+        <div className="card-head">
+          <div>
+            <h2 style={{ margin: 0 }}>Resume Library ({resumes.length} / {usage?.resume_limit ?? "Unlimited"})</h2>
+            <p className="muted" style={{ margin: "4px 0 0" }}>
+              PDF resumes are stored privately per user and parsed with pypdf for skill matching and attachments.
+            </p>
+          </div>
+          <label className="btn primary sm" style={{ cursor: "pointer" }}>
+            <input type="file" accept="application/pdf,.pdf" style={{ display: "none" }} onChange={handleResumeUpload} disabled={busy} />
+            {busy ? "Uploading..." : "+ Upload PDF Resume"}
+          </label>
+        </div>
+
+        {resumes.length === 0 ? (
+          <div className="empty-state">
+            <p className="muted">No PDF resumes uploaded yet. Upload your primary resume to unlock skill-gap scoring and email attachments.</p>
+          </div>
+        ) : (
+          <div className="stack-sm" style={{ marginTop: 16 }}>
+            {resumes.map((r) => (
+              <div key={r.id} className="glass-inset">
+                <div className="card-head">
+                  <strong>
+                    {r.filename} {r.is_active && <span className="pill ok" style={{ marginLeft: 8 }}>Default</span>}
+                  </strong>
+                  <div style={{ display: "flex", gap: 6 }}>
+                    <button type="button" className="btn sm secondary" onClick={() => setPreviewUrl(r.preview_url)}>
+                      Preview PDF
+                    </button>
+                    {!r.is_active && (
+                      <button
+                        type="button"
+                        className="btn sm secondary"
+                        onClick={async () => {
+                          await api.activateResume(r.id);
+                          await onRefresh();
+                        }}
+                      >
+                        Set Default
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="btn sm danger"
+                      onClick={async () => {
+                        await api.deleteResume(r.id);
+                        notify("Resume deleted.");
+                        await onRefresh();
+                      }}
+                    >
+                      Delete
+                    </button>
+                  </div>
+                </div>
+                {r.preview_text && (
+                  <p className="muted" style={{ margin: "10px 0 0", whiteSpace: "pre-wrap" }}>
+                    {r.preview_text.slice(0, 260)}...
+                  </p>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+
+      {previewUrl && <ProtectedPdfModal url={previewUrl} onClose={() => setPreviewUrl("")} />}
+    </div>
+  );
+}
+
+export function IntegrationsView({ gmail, modelInfo, health, onRefresh, notify }) {
+  return (
+    <div className="grid-2">
+      <section className="glass-card">
+        <div className="card-head">
+          <h2 style={{ margin: 0 }}>Gmail OAuth Integration</h2>
+          <span className={`pill ${gmail?.connected ? "ok" : "warn"}`}>
+            {gmail?.connected ? "Connected" : "Not Connected"}
+          </span>
+        </div>
+        <p className="muted" style={{ marginTop: 10 }}>
+          Scope: <code>https://www.googleapis.com/auth/gmail.send</code>. Tokens are encrypted at rest with Fernet and bound to your account only.
+        </p>
+        {gmail?.google_email && (
+          <p className="muted">Account: <strong>{gmail.google_email}</strong></p>
+        )}
+        <div className="actions-row">
+          {gmail?.connected ? (
+            <button
+              type="button"
+              className="btn danger"
+              onClick={async () => {
+                await api.gmailDisconnect();
+                await onRefresh();
+                notify("Gmail disconnected.");
+              }}
+            >
+              Disconnect Gmail
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="btn primary"
+              onClick={async () => {
+                try {
+                  const data = await api.gmailConnectUrl();
+                  window.location.href = data.authorization_url;
+                } catch (err) {
+                  notify(err.message, "error");
+                }
+              }}
+            >
+              Connect Gmail Account
+            </button>
+          )}
+        </div>
+      </section>
+
+      <section className="glass-card">
+        <h2 style={{ marginTop: 0 }}>Safety & AI Model Routing</h2>
+        <div className="stack-sm">
+          <div className="glass-inset">
+            <strong>Delivery Mode:</strong>{" "}
+            {health?.dry_run ? "DRY_RUN=true (Live recruiter sends locked; Test Send active)" : "Live Mode (Explicit approval required)"}
+          </div>
+          <div className="glass-inset">
+            <strong>Autopilot Policy:</strong> Permanently disabled (`AUTOPILOT_ENABLED=false`)
+          </div>
+          <div className="glass-inset">
+            <strong>Active Gemini Model:</strong> {modelInfo ? `${modelInfo.provider} · ${modelInfo.model} (${modelInfo.tier} tier)` : "Loading..."}
+          </div>
+        </div>
+      </section>
+    </div>
+  );
+}
+
+export function BillingView({ plans, usage, history, onRefresh, notify }) {
+  const [busyPlan, setBusyPlan] = useState("");
+  const catalog = plans?.plans ? Object.values(plans.plans) : [];
+  const activePlan = usage?.plan || "free";
+
+  const startCheckout = async (planId) => {
+    setBusyPlan(planId);
+    try {
+      const orderData = await api.createOrder(planId);
+      const loaded = await loadRazorpayScript();
+      if (!loaded || !window.Razorpay) {
+        notify(`Order ${orderData.order.id} created, but Razorpay Checkout JS could not load.`, "error");
+        return;
+      }
+      const rzp = new window.Razorpay({
+        key: orderData.key_id,
+        amount: orderData.order.amount,
+        currency: orderData.order.currency,
+        name: "Apliora AI",
+        description: `Upgrade to ${planId} plan`,
+        order_id: orderData.order.id,
+        handler: async (response) => {
+          try {
+            const verified = await api.verifyPayment(response);
+            notify(`Payment verified! Active plan: ${verified.plan}.`, "success");
+            await onRefresh();
+          } catch (err) {
+            notify(err.message, "error");
+          }
+        },
+      });
+      rzp.open();
+    } catch (err) {
+      notify(err.message, "error");
+    } finally {
+      setBusyPlan("");
+    }
+  };
+
+  return (
+    <div className="stack">
+      <div className="glass-card card-head">
+        <div>
+          <h2 style={{ margin: 0 }}>Subscription & Billing (Razorpay Test Mode)</h2>
+          <p className="muted" style={{ margin: "4px 0 0" }}>
+            Current plan: <strong>{usage?.plan_name}</strong>
+            {usage?.subscription?.expires_at && ` · Valid until ${new Date(usage.subscription.expires_at).toLocaleDateString()}`}
+          </p>
+        </div>
+        <div style={{ display: "flex", gap: 8 }}>
+          <button
+            type="button"
+            className="btn sm secondary"
+            onClick={async () => {
+              try {
+                const res = await api.reconcileBilling();
+                notify(
+                  res.reconciled
+                    ? `Reconciled ${res.reconciled} payment(s); active plan: ${res.activated_plan}.`
+                    : "No pending captured orders found.",
+                  res.reconciled ? "success" : "info"
+                );
+                await onRefresh();
+              } catch (err) {
+                notify(err.message, "error");
+              }
+            }}
+          >
+            Sync Pending Payments
+          </button>
+          {activePlan !== "free" && (
+            <button
+              type="button"
+              className="btn danger sm"
+              onClick={async () => {
+                await api.cancelSubscription();
+                notify("Subscription cancelled.");
+                await onRefresh();
+              }}
+            >
+              Cancel Subscription
+            </button>
+          )}
+        </div>
+      </div>
+
+      <div className="pricing-grid">
+        {catalog.map((p) => {
+          const isCurrent = p.id === activePlan;
+          return (
+            <div key={p.id} className={`glass-card plan-card ${isCurrent ? "featured" : ""}`}>
+              <div className="plan-top">
+                <strong>{p.name}</strong>
+                {isCurrent && <span className="pill ok">Current</span>}
+              </div>
+              <div className="plan-price">{p.billing_label}</div>
+              <ul className="plan-features">
+                <li>✓ {p.daily_ai_limit} AI extractions / day ({p.monthly_ai_limit} / {p.duration_days === 7 ? "pass" : "month"})</li>
+                <li>✓ {p.daily} emails / day ({p.monthly} / {p.duration_days === 7 ? "pass" : "month"})</li>
+                <li>✓ {p.resume_limit ?? "Unlimited"} PDF resume(s)</li>
+                <li>✓ Tones: {p.allowed_tones.join(", ")}</li>
+                <li>✓ Model tier: {p.model_tier}</li>
+                <li>{p.csv_export ? "✓ CSV export included" : "— No CSV export"}</li>
+              </ul>
+              {p.id !== "free" && (
+                <button
+                  type="button"
+                  className="btn primary full"
+                  style={{ marginTop: "auto" }}
+                  disabled={busyPlan === p.id || isCurrent}
+                  onClick={() => startCheckout(p.id)}
+                >
+                  {isCurrent ? "Active Plan" : busyPlan === p.id ? "Starting Checkout..." : `Upgrade (${p.billing_label})`}
+                </button>
+              )}
+            </div>
+          );
+        })}
+      </div>
+
+      <section className="glass-card">
+        <h3 style={{ marginTop: 0 }}>Payment History</h3>
+        {history.payments.length === 0 ? (
+          <p className="muted">No payment orders recorded yet.</p>
+        ) : (
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr><th>Order ID</th><th>Plan</th><th>Amount</th><th>Status</th><th>Created</th></tr>
+              </thead>
+              <tbody>
+                {history.payments.map((pay) => (
+                  <tr key={pay.id}>
+                    <td>{pay.id}</td>
+                    <td>{pay.plan_id}</td>
+                    <td>₹{(pay.amount / 100).toFixed(2)}</td>
+                    <td><span className={`pill ${pay.status === "PAID" ? "ok" : pay.status === "FAILED" ? "danger" : "info"}`}>{pay.status}</span></td>
+                    <td>{new Date(pay.created_at).toLocaleString()}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}
+
+export function ProfileSettingsView({ user, profile, onRefresh, notify }) {
+  const [text, setText] = useState(profile);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    setText(profile);
+  }, [profile]);
+
+  return (
+    <div className="grid-2">
+      <section className="glass-card">
+        <h2 style={{ marginTop: 0 }}>Candidate Profile</h2>
+        <p className="muted">
+          Apliora AI uses only facts explicitly present in your Candidate Profile and uploaded PDF resumes.
+        </p>
+        <div className="field">
+          <textarea rows={14} value={text} onChange={(e) => setText(e.target.value)} placeholder="Add your skills, education, internships, and projects..." />
+        </div>
+        <button
+          type="button"
+          className="btn primary"
+          disabled={busy}
+          onClick={async () => {
+            setBusy(true);
+            try {
+              await api.saveProfile(text);
+              notify("Profile saved.", "success");
+              await onRefresh();
+            } catch (err) {
+              notify(err.message, "error");
+            } finally {
+              setBusy(false);
+            }
+          }}
+        >
+          Save Candidate Profile
+        </button>
+      </section>
+
+      <section className="glass-card">
+        <h2 style={{ marginTop: 0 }}>Account Settings</h2>
+        <div className="stack-sm">
+          <div className="glass-inset"><strong>Name:</strong> {user.name}</div>
+          <div className="glass-inset"><strong>Email:</strong> {user.email}</div>
+          <div className="glass-inset"><strong>Status:</strong> {user.account_status}</div>
+        </div>
+      </section>
+    </div>
+  );
+}
+
+export function RoadmapView() {
+  const planned = [
+    ["Conversational AI Career Copilot", "Interactive chat grounded in your resume library and tracked applications."],
+    ["Voice Career Assistant", "Hands-free interview prep and application status briefing."],
+    ["Smart Follow-Up Recommendations", "Suggest polite follow-up drafts 5–7 days after an approved send."],
+    ["Calendar & Deadline Intelligence", "Extract application deadlines from screenshots and sync reminders."],
+    ["Browser Extension & Installable PWA", "One-click screenshot capture directly from job boards and mobile share sheets."],
+    ["Notification Center", "Unified in-app alerts for extraction completion, delivery checks, and quota thresholds."],
+  ];
+  return (
+    <div className="glass-card">
+      <div className="card-head">
+        <div>
+          <h2 style={{ margin: 0 }}>Apliora AI Product Roadmap</h2>
+          <p className="muted" style={{ margin: "4px 0 0" }}>
+            Upcoming capabilities planned for progressive rollout. Items below are not yet active in this release.
+          </p>
+        </div>
+        <span className="pill warn">Roadmap Preview</span>
+      </div>
+
+      <div className="feature-grid" style={{ marginTop: 16 }}>
+        {planned.map(([title, desc]) => (
+          <div key={title} className="glass-inset">
+            <span className="chip roadmap" style={{ marginBottom: 8, display: "inline-block" }}>Planned</span>
+            <h3 style={{ margin: "4px 0 6px" }}>{title}</h3>
+            <p className="muted" style={{ margin: 0 }}>{desc}</p>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
