@@ -318,7 +318,7 @@ def connect(db_path: Path | None = None) -> Iterator[CompatConnection]:
 
 def begin_immediate(con: CompatConnection, lock_key: str) -> None:
     if con.dialect == "postgres":
-        con.execute("SELECT pg_advisory_xact_lock(hashtext(?))", (lock_key,))
+        con.execute("SELECT pg_advisory_xact_lock(hashtext(CAST(? AS TEXT)))", (lock_key,))
     else:
         con.execute("BEGIN IMMEDIATE")
 
