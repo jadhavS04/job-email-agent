@@ -490,6 +490,56 @@ th { color: var(--muted); font-weight: 600; }
 .toast.success { border-color: #10b981; }
 .toast.error { border-color: #ef4444; }
 
+/* Workspace Switches & Legal Views */
+.control-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 14px;
+}
+.switch-btn {
+  position: relative;
+  width: 46px;
+  height: 26px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: rgba(15, 23, 42, 0.9);
+  cursor: pointer;
+  padding: 2px;
+  flex-shrink: 0;
+  transition: background 0.18s ease, border-color 0.18s ease;
+}
+.switch-btn.on {
+  background: linear-gradient(135deg, #7c3aed, #2563eb);
+  border-color: rgba(34, 211, 238, 0.65);
+}
+.switch-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.switch-knob {
+  display: block;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #e2e8f0;
+  transition: transform 0.18s ease;
+}
+.switch-btn.on .switch-knob {
+  transform: translateX(20px);
+  background: #fff;
+}
+.legal-page {
+  min-height: 100vh;
+  padding: 40px 20px;
+  display: flex;
+  justify-content: center;
+}
+.legal-card {
+  width: min(820px, 100%);
+  align-self: flex-start;
+}
+
 @media (max-width: 1024px) {
   .preview-body, .feature-grid, .steps-grid, .pricing-grid, .about-grid, .grid-2, .review-grid {
     grid-template-columns: 1fr;

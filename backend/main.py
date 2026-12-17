@@ -1106,29 +1106,29 @@ def reconcile_orders(user: dict[str, Any] = Depends(security.get_current_user)) 
 @app.get("/privacy", response_class=HTMLResponse)
 def privacy_policy() -> HTMLResponse:
     return HTMLResponse(
-        "<!doctype html><html lang='en'><head><meta charset='utf-8'><title>Privacy Policy — Apliora | Agentic Data Labs</title>"
+        "<!doctype html><html lang='en'><head><meta charset='utf-8'><title>Privacy Policy — Apliora AI | Agentic Data Labs</title>"
         "<style>body{font-family:system-ui,sans-serif;max-width:760px;margin:40px auto;padding:0 20px;line-height:1.6;background:#070b14;color:#e2e8f0}a{color:#60a5fa}code{background:#1e293b;padding:2px 6px;border-radius:4px}</style></head><body>"
-        "<h1>Privacy Policy — Apliora (Agentic Data Labs)</h1>"
-        "<p>Apliora, a product by Agentic Data Labs (<code>apliora.agenticdatalabs.in</code>), collects only the account details, PDF resumes, job screenshots, and application drafts you explicitly upload.</p>"
+        "<h1>Privacy Policy — Apliora AI (Agentic Data Labs)</h1>"
+        "<p>Apliora AI, a product by Agentic Data Labs (<code>apliora.agenticdatalabs.in</code>), collects only the account details, PDF resumes, job screenshots, and application drafts you explicitly upload.</p>"
         "<h2>Google Gmail API & Limited Use</h2>"
         "<p>When you connect Gmail, we request only the <code>https://www.googleapis.com/auth/gmail.send</code> permission to send application emails that you explicitly review and approve. "
         "We do not read your inbox, sell user data, or send unattended emails. Stored OAuth tokens are encrypted at rest and can be disconnected at any time.</p>"
         "<h2>AI Processing & Payments</h2>"
         "<p>Job screenshots and resume text are processed via Google Gemini solely to extract job details, match skills, and draft your application email. "
         "Payments are processed securely via Razorpay; we never store card or bank credentials.</p>"
-        "<p><a href='/'>Back to Apliora</a></p></body></html>"
+        "<p><a href='/'>Back to Apliora AI</a></p></body></html>"
     )
 
 
 @app.get("/terms", response_class=HTMLResponse)
 def terms_of_service() -> HTMLResponse:
     return HTMLResponse(
-        "<!doctype html><html lang='en'><head><meta charset='utf-8'><title>Terms of Service — Apliora | Agentic Data Labs</title>"
+        "<!doctype html><html lang='en'><head><meta charset='utf-8'><title>Terms of Service — Apliora AI | Agentic Data Labs</title>"
         "<style>body{font-family:system-ui,sans-serif;max-width:760px;margin:40px auto;padding:0 20px;line-height:1.6;background:#070b14;color:#e2e8f0}a{color:#60a5fa}</style></head><body>"
-        "<h1>Terms of Service — Apliora (Agentic Data Labs)</h1>"
-        "<p>Apliora, a product by Agentic Data Labs, is an AI-assisted career application workspace. You are responsible for reviewing every recipient address, subject line, message body, and attached resume before approving delivery through your connected Gmail account.</p>"
+        "<h1>Terms of Service — Apliora AI (Agentic Data Labs)</h1>"
+        "<p>Apliora AI, a product by Agentic Data Labs, is an AI-assisted career application workspace. You are responsible for reviewing every recipient address, subject line, message body, and attached resume before approving delivery through your connected Gmail account.</p>"
         "<p>Subscription quotas (daily AI credits, email sends, and pass durations) are enforced per plan. Paid subscriptions may be cancelled at any time from Subscription & Billing.</p>"
-        "<p><a href='/'>Back to Apliora</a></p></body></html>"
+        "<p><a href='/'>Back to Apliora AI</a></p></body></html>"
     )
 
 

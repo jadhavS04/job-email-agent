@@ -65,8 +65,8 @@ export function SendApprovalModal({ job, health, onClose, onSent, notify }) {
 
         {health?.dry_run && (
           <div className="alert warn" style={{ marginTop: 12 }}>
-            <strong>DRY_RUN=true is active.</strong> Live recruiter sending is disabled by safety policy. Use{" "}
-            <strong>Test Send</strong> to verify delivery to your test inbox.
+            <strong>Safe Sandbox Mode is active.</strong> Live recruiter sending is paused in this environment — use{" "}
+            <strong>Test Send</strong> to verify formatting in your inbox.
           </div>
         )}
 

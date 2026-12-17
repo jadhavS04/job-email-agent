@@ -45,16 +45,16 @@ const SAMPLE_JOBS = [
 ];
 
 const FALLBACK_PLANS = [
-  { id: "free", name: "Free Starter", billing_label: "Free", daily_ai_limit: 5, monthly_ai_limit: 50, daily: 5, monthly: 150, resume_limit: 1, allowed_tones: ["formal"], model_tier: "free", csv_export: false },
-  { id: "sprint", name: "Sprint Pass", billing_label: "₹49 / 7 days", daily_ai_limit: 15, monthly_ai_limit: 60, daily: 15, monthly: 60, resume_limit: 2, allowed_tones: ["formal", "startup", "direct"], model_tier: "paid", csv_export: false },
-  { id: "job_seeker", name: "Job Seeker Pass", billing_label: "₹99 / month", daily_ai_limit: 30, monthly_ai_limit: 400, daily: 30, monthly: 400, resume_limit: 3, allowed_tones: ["formal", "startup", "direct"], model_tier: "paid", csv_export: false },
-  { id: "pro", name: "Pro Career Agent", billing_label: "₹249 / month", daily_ai_limit: 100, monthly_ai_limit: 1200, daily: 100, monthly: 1200, resume_limit: null, allowed_tones: ["formal", "startup", "direct", "custom"], model_tier: "paid", csv_export: true },
+  { id: "free", name: "Free Starter", billing_label: "Free", daily_ai_limit: 5, monthly_ai_limit: 20, daily: 5, monthly: 20, resume_limit: 1, allowed_tones: ["formal"], model_tier: "free", csv_export: false },
+  { id: "sprint", name: "Sprint Pass", billing_label: "₹79 / 7 days", duration_days: 7, daily_ai_limit: 15, monthly_ai_limit: 45, daily: 15, monthly: 45, resume_limit: 2, allowed_tones: ["formal", "startup", "direct"], model_tier: "paid", csv_export: false },
+  { id: "job_seeker", name: "Job Seeker Pass", billing_label: "₹149 / month", duration_days: 30, daily_ai_limit: 20, monthly_ai_limit: 150, daily: 20, monthly: 150, resume_limit: 3, allowed_tones: ["formal", "startup", "direct"], model_tier: "paid", csv_export: false },
+  { id: "pro", name: "Pro Career Agent", billing_label: "₹349 / month", duration_days: 30, daily_ai_limit: 40, monthly_ai_limit: 500, daily: 40, monthly: 500, resume_limit: null, allowed_tones: ["formal", "startup", "direct", "custom"], model_tier: "paid", csv_export: true },
 ];
 
 const FAQS = [
   {
     q: "Does Apliora AI ever send recruiter emails automatically without my approval?",
-    a: "No. Autopilot sending is permanently disabled. Every outgoing email requires you to inspect the recipient, subject, message body, and PDF attachment and explicitly approve delivery.",
+    a: "No. Unattended auto-sending is turned off to protect your Gmail reputation. Every single or Pro batch send requires you to review recipients, subjects, message bodies, and your PDF attachment first.",
   },
   {
     q: "What Gmail permissions does Apliora AI request?",
@@ -65,12 +65,12 @@ const FAQS = [
     a: "Apliora AI never guesses or fabricates an email address. The item is placed in Needs Attention so you can verify the screenshot and enter an email manually or skip it.",
   },
   {
-    q: "How does Test Send work while DRY_RUN=true?",
-    a: "Test Send routes a clearly labeled preview email (without your resume attachment) solely to your configured TEST_EMAIL_ADDRESS while keeping live recruiter sending locked.",
+    q: "Can I preview how my application email looks before emailing a recruiter?",
+    a: "Yes. Use Test Send inside any draft to route a clearly labeled preview copy to your own configured test inbox before authorizing a live recruiter email.",
   },
   {
-    q: "How are payments handled during staging?",
-    a: "Billing runs in Razorpay Test Mode with server-side HMAC signature verification and idempotent webhook processing. Paid features are never unlocked from client state alone.",
+    q: "How are subscriptions and payments processed?",
+    a: "Payments are processed securely through Razorpay with server-side signature verification and automated webhook reconciliation. Paid plan quotas activate immediately after verification.",
   },
 ];
 
@@ -125,7 +125,7 @@ export default function LandingPage({ plans, onOpenAuth }) {
         <section className="hero-section">
           <div className="hero-badge">
             <span className="dot-cyan" />
-            <span>Apliora by Agentic Data Labs · Intelligence in Action.</span>
+            <span>Apliora AI by Agentic Data Labs · Intelligence in Action.</span>
           </div>
 
           <h1>Your next career move, powered by AI.</h1>
@@ -291,12 +291,13 @@ export default function LandingPage({ plans, onOpenAuth }) {
                 </div>
                 <div className="plan-price">{p.billing_label}</div>
                 <ul className="plan-features">
-                  <li>✓ {p.daily_ai_limit} AI extractions / day</li>
-                  <li>✓ {p.daily} email sends / day ({p.monthly} period cap)</li>
+                  <li>✓ {p.daily_ai_limit} AI extractions / day ({p.monthly_ai_limit} / {p.duration_days === 7 ? "7 days" : "month"})</li>
+                  <li>✓ {p.daily} email sends / day ({p.monthly} / {p.duration_days === 7 ? "7 days" : "month"})</li>
                   <li>✓ {p.resume_limit ?? "Unlimited"} PDF resume(s)</li>
                   <li>✓ Tones: {(p.allowed_tones || ["formal"]).join(", ")}</li>
-                  <li>✓ Model tier: {p.model_tier}</li>
-                  <li>{p.csv_export ? "✓ CSV application export" : "— No CSV export"}</li>
+                  <li>✓ {p.model_tier === "paid" ? "Priority AI matching & drafting" : "Standard AI matching"}</li>
+                  <li>{p.id === "pro" ? "✓ Batch approve & send queue" : p.csv_export ? "✓ CSV application export" : "— Individual send approval"}</li>
+                  {p.csv_export && <li>✓ CSV application history export</li>}
                 </ul>
                 <button
                   type="button"
@@ -316,29 +317,28 @@ export default function LandingPage({ plans, onOpenAuth }) {
           <div className="about-grid">
             <article className="glass-card">
               <span className="eyebrow">A Product by Agentic Data Labs</span>
-              <h2 style={{ marginTop: 8 }}>Apliora — Intelligence in Action.</h2>
+              <h2 style={{ marginTop: 8 }}>Apliora AI — Intelligence in Action.</h2>
               <p className="muted">
                 Built by <a href="https://agenticdatalabs.in" target="_blank" rel="noreferrer">Agentic Data Labs</a>,
-                Apliora is your AI career application workspace for openings shared across LinkedIn, WhatsApp, X, and
+                Apliora AI is your AI career application workspace for openings shared across LinkedIn, WhatsApp, X, and
                 job boards. Every email stays grounded in your real experience and requires explicit human approval
                 before touching Gmail.
               </p>
             </article>
 
             <article className="glass-card">
-              <span className="eyebrow">Public Roadmap</span>
-              <h2 style={{ marginTop: 8 }}>Planned progressive capabilities</h2>
-              <p className="muted">Marked honestly as roadmap items (not yet enabled):</p>
+              <span className="eyebrow">Upcoming Releases</span>
+              <h2 style={{ marginTop: 8 }}>What's coming next</h2>
+              <p className="muted">Continuously expanding Apliora AI with focused tools for active job seekers:</p>
               <div className="chips">
                 {[
-                  "Conversational Career Copilot",
-                  "Voice Career Assistant",
-                  "Smart Follow-Up Timing",
+                  "Smart Follow-Up Reminders",
+                  "Browser Job-Capture Extension",
                   "Deadline Calendar Sync",
-                  "Browser Capture Extension",
-                  "Installable PWA",
+                  "Interview Prep Briefs",
+                  "Installable Mobile PWA",
                 ].map((item) => (
-                  <span key={item} className="chip roadmap">Roadmap · {item}</span>
+                  <span key={item} className="chip roadmap">Coming Soon · {item}</span>
                 ))}
               </div>
             </article>
@@ -384,10 +384,11 @@ export default function LandingPage({ plans, onOpenAuth }) {
             </p>
           </div>
           <div className="footer-links">
-            <a href={resolveApiUrl("/privacy")} target="_blank" rel="noreferrer">Privacy Policy</a>
-            <a href={resolveApiUrl("/terms")} target="_blank" rel="noreferrer">Terms of Service</a>
+            <a href="/privacy">Privacy Policy</a>
+            <a href="/terms">Terms of Service</a>
+            <a href="/refund">Refund Policy</a>
             <a href={resolveApiUrl("/docs")} target="_blank" rel="noreferrer">API Docs</a>
-            <a href="mailto:support@agenticdatalabs.in">Support</a>
+            <a href="mailto:hello@agenticdatalabs.in">Support</a>
           </div>
         </div>
       </footer>
