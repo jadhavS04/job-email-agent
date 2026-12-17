@@ -125,7 +125,7 @@ export default function LandingPage({ plans, onOpenAuth }) {
         <section className="hero-section">
           <div className="hero-badge">
             <span className="dot-cyan" />
-            <span>Apliora AI · Your Career. Intelligently in Motion.</span>
+            <span>Apliora by Agentic Data Labs · Intelligence in Action.</span>
           </div>
 
           <h1>Your next career move, powered by AI.</h1>
@@ -315,11 +315,12 @@ export default function LandingPage({ plans, onOpenAuth }) {
         <section id="about" className="pub-section">
           <div className="about-grid">
             <article className="glass-card">
-              <span className="eyebrow">About Apliora AI</span>
-              <h2 style={{ marginTop: 8 }}>An assistant you control—never an unattended spam bot</h2>
+              <span className="eyebrow">A Product by Agentic Data Labs</span>
+              <h2 style={{ marginTop: 8 }}>Apliora — Intelligence in Action.</h2>
               <p className="muted">
-                Apliora AI is engineered for job seekers who find real openings across social posts, communities, and
-                recruiter updates. Every email stays grounded in your real experience and requires explicit approval
+                Built by <a href="https://agenticdatalabs.in" target="_blank" rel="noreferrer">Agentic Data Labs</a>,
+                Apliora is your AI career application workspace for openings shared across LinkedIn, WhatsApp, X, and
+                job boards. Every email stays grounded in your real experience and requires explicit human approval
                 before touching Gmail.
               </p>
             </article>
@@ -378,14 +379,15 @@ export default function LandingPage({ plans, onOpenAuth }) {
           <div>
             <BrandLogo size={30} />
             <p className="muted" style={{ marginTop: 8 }}>
-              Your Career. Intelligently in Motion.
+              Intelligence in Action. · A product by{" "}
+              <a href="https://agenticdatalabs.in" target="_blank" rel="noreferrer">Agentic Data Labs</a>
             </p>
           </div>
           <div className="footer-links">
             <a href={resolveApiUrl("/privacy")} target="_blank" rel="noreferrer">Privacy Policy</a>
             <a href={resolveApiUrl("/terms")} target="_blank" rel="noreferrer">Terms of Service</a>
             <a href={resolveApiUrl("/docs")} target="_blank" rel="noreferrer">API Docs</a>
-            <a href="mailto:support@apliora.ai">Support</a>
+            <a href="mailto:support@agenticdatalabs.in">Support</a>
           </div>
         </div>
       </footer>

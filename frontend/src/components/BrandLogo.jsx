@@ -24,8 +24,8 @@ export default function BrandLogo({ compact = false, size = 34 }) {
       </svg>
       {!compact && (
         <span className="brand-words">
-          <strong>Apliora AI</strong>
-          <small>Intelligently in Motion</small>
+          <strong>Apliora</strong>
+          <small>by Agentic Data Labs</small>
         </span>
       )}
     </span>

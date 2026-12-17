@@ -1,7 +1,7 @@
 {
-  "name": "Apliora AI",
-  "short_name": "Apliora AI",
-  "description": "Your Career. Intelligently in Motion.",
+  "name": "Apliora — Agentic Data Labs",
+  "short_name": "Apliora",
+  "description": "Intelligence in Action. An AI career workspace by Agentic Data Labs.",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#060913",

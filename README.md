@@ -1,6 +1,6 @@
-# Apliora AI — Your Career. Intelligently in Motion.
+# Apliora — Intelligence in Action.
 
-An AI-powered career application workspace built with **FastAPI**, **React + Vite**, **Google Gemini**, **Per-User Gmail OAuth (`gmail.send`)**, **PDF Resume Matching**, and **Razorpay Test-Mode Billing**.
+**Apliora** (`https://apliora.agenticdatalabs.in`), a product by **Agentic Data Labs** (`https://agenticdatalabs.in`), is an AI-powered career application workspace built with **FastAPI**, **React + Vite**, **Google Gemini**, **Per-User Gmail OAuth (`gmail.send`)**, **PDF Resume Matching**, and **Razorpay Test-Mode Billing**.
 
 ## Core Workflow
 
