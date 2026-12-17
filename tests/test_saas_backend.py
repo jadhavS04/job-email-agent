@@ -416,6 +416,19 @@ def test_spa_and_swagger_served(client):
     assert fav.status_code == 200
     assert "image/svg+xml" in fav.headers["content-type"]
 
+    for asset_path, expected_ctype in [
+        ("/favicon.ico", "image/x-icon"),
+        ("/favicon-48x48.png", "image/png"),
+        ("/apple-touch-icon.png", "image/png"),
+        ("/icon-192.png", "image/png"),
+        ("/icon-512.png", "image/png"),
+        ("/og-image.png", "image/png"),
+        ("/site.webmanifest", "application/manifest+json"),
+    ]:
+        resp = client.get(asset_path)
+        assert resp.status_code == 200, asset_path
+        assert expected_ctype in resp.headers["content-type"]
+
     docs = client.get("/docs")
     assert docs.status_code == 200
     assert "Swagger UI" in docs.text

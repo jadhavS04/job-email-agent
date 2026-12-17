@@ -1138,12 +1138,51 @@ if (DIST_DIR / "assets").exists():
     app.mount("/assets", StaticFiles(directory=str(DIST_DIR / "assets")), name="assets")
 
 
-@app.get("/favicon.svg")
-def favicon():
-    for candidate in (DIST_DIR / "favicon.svg", config.ROOT / "frontend" / "public" / "favicon.svg"):
+def _serve_public_asset(filename: str, media_type: str) -> Response:
+    for candidate in (DIST_DIR / filename, config.ROOT / "frontend" / "public" / filename):
         if candidate.exists():
-            return Response(content=candidate.read_bytes(), media_type="image/svg+xml")
-    raise HTTPException(404, "Favicon not found.")
+            return Response(content=candidate.read_bytes(), media_type=media_type)
+    raise HTTPException(404, f"{filename} not found.")
+
+
+@app.get("/favicon.svg")
+def favicon_svg():
+    return _serve_public_asset("favicon.svg", "image/svg+xml")
+
+
+@app.get("/favicon.ico")
+def favicon_ico():
+    return _serve_public_asset("favicon.ico", "image/x-icon")
+
+
+@app.get("/favicon-48x48.png")
+def favicon_48():
+    return _serve_public_asset("favicon-48x48.png", "image/png")
+
+
+@app.get("/apple-touch-icon.png")
+def apple_touch_icon():
+    return _serve_public_asset("apple-touch-icon.png", "image/png")
+
+
+@app.get("/icon-192.png")
+def icon_192():
+    return _serve_public_asset("icon-192.png", "image/png")
+
+
+@app.get("/icon-512.png")
+def icon_512():
+    return _serve_public_asset("icon-512.png", "image/png")
+
+
+@app.get("/og-image.png")
+def og_image():
+    return _serve_public_asset("og-image.png", "image/png")
+
+
+@app.get("/site.webmanifest")
+def site_webmanifest():
+    return _serve_public_asset("site.webmanifest", "application/manifest+json")
 
 
 @app.get("/", response_class=HTMLResponse)
