@@ -74,6 +74,7 @@ def get_db_path() -> Path:
 
 def get_cors_origins() -> list[str]:
     defaults = [
+        "https://apliora.agenticdatalabs.in",
         "http://127.0.0.1:8000",
         "http://localhost:8000",
         "http://127.0.0.1:5173",
