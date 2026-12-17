@@ -1,4 +1,5 @@
 const TOKEN_KEY = "jea_access_token";
+export const API_BASE = (import.meta.env.VITE_API_BASE_URL || "").replace(/\/$/, "");
 
 export function getStoredToken() {
   return localStorage.getItem(TOKEN_KEY) || "";
@@ -9,13 +10,20 @@ export function setStoredToken(token) {
   else localStorage.removeItem(TOKEN_KEY);
 }
 
+export function resolveApiUrl(path) {
+  if (!path) return "";
+  if (path.startsWith("http://") || path.startsWith("https://")) return path;
+  return `${API_BASE}${path.startsWith("/") ? path : `/${path}`}`;
+}
+
 async function call(path, options = {}) {
   const token = getStoredToken();
   const headers = new Headers(options.headers || {});
   if (token && !headers.has("Authorization")) {
     headers.set("Authorization", `Bearer ${token}`);
   }
-  const res = await fetch(`/api${path}`, {
+  const url = resolveApiUrl(`/api${path.startsWith("/") ? path : `/${path}`}`);
+  const res = await fetch(url, {
     ...options,
     headers,
     credentials: "include",
@@ -37,6 +45,17 @@ async function call(path, options = {}) {
   return res.text();
 }
 
+export async function fetchProtectedBlobUrl(path) {
+  const token = getStoredToken();
+  const res = await fetch(resolveApiUrl(path), {
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+    credentials: "include",
+  });
+  if (!res.ok) throw new Error("Unable to load protected file.");
+  const blob = await res.blob();
+  return URL.createObjectURL(blob);
+}
+
 const jsonOpts = (method, body) => ({
   method,
   headers: { "Content-Type": "application/json" },
@@ -45,6 +64,7 @@ const jsonOpts = (method, body) => ({
 
 export const api = {
   health: () => call("/health"),
+  ready: () => call("/ready"),
   plans: () => call("/plans"),
 
   // Auth
@@ -108,7 +128,7 @@ export const api = {
   },
   exportCsv: async () => {
     const token = getStoredToken();
-    const res = await fetch("/api/jobs/export/csv", {
+    const res = await fetch(resolveApiUrl("/api/jobs/export/csv"), {
       headers: token ? { Authorization: `Bearer ${token}` } : {},
       credentials: "include",
     });

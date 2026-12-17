@@ -35,7 +35,7 @@ async def lifespan(_: FastAPI):
     yield
 
 
-app = FastAPI(title="Job Email Agent", version="2.0.0", lifespan=lifespan)
+app = FastAPI(title="Apliora AI", version="2.1.0", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
@@ -200,8 +200,9 @@ def _load_user_job(user_id: str, job_id: str) -> dict[str, Any]:
 def health() -> dict[str, Any]:
     return {
         "status": "ok",
-        "service": "job-email-agent",
-        "version": "2.0.0",
+        "service": "apliora-ai",
+        "brand": "Apliora AI",
+        "version": "2.1.0",
         "dry_run": config.is_dry_run(),
         "autopilot_enabled": config.is_autopilot_enabled(),
     }
@@ -1035,7 +1036,9 @@ def gmail_connect(
 @app.get("/oauth2callback")
 def oauth_callback(state: str, code: str):
     gmail_service.handle_oauth_callback(state, code)
-    return RedirectResponse("/?gmail=connected")
+    frontend_base = os.getenv("APP_BASE_URL", "").strip().rstrip("/")
+    target = f"{frontend_base}/?gmail=connected" if frontend_base else "/?gmail=connected"
+    return RedirectResponse(target)
 
 
 @app.post("/api/gmail/disconnect")
@@ -1102,29 +1105,29 @@ def reconcile_orders(user: dict[str, Any] = Depends(security.get_current_user)) 
 @app.get("/privacy", response_class=HTMLResponse)
 def privacy_policy() -> HTMLResponse:
     return HTMLResponse(
-        "<!doctype html><html lang='en'><head><meta charset='utf-8'><title>Privacy Policy — Job Email Agent</title>"
-        "<style>body{font-family:system-ui,sans-serif;max-width:760px;margin:40px auto;padding:0 20px;line-height:1.6;color:#0f172a}</style></head><body>"
-        "<h1>Privacy Policy — Job Email Agent</h1>"
-        "<p>Job Email Agent collects only the account details, PDF resumes, job screenshots, and application drafts you explicitly upload.</p>"
+        "<!doctype html><html lang='en'><head><meta charset='utf-8'><title>Privacy Policy — Apliora AI</title>"
+        "<style>body{font-family:system-ui,sans-serif;max-width:760px;margin:40px auto;padding:0 20px;line-height:1.6;background:#070b14;color:#e2e8f0}a{color:#60a5fa}code{background:#1e293b;padding:2px 6px;border-radius:4px}</style></head><body>"
+        "<h1>Privacy Policy — Apliora AI</h1>"
+        "<p>Apliora AI collects only the account details, PDF resumes, job screenshots, and application drafts you explicitly upload.</p>"
         "<h2>Google Gmail API & Limited Use</h2>"
         "<p>When you connect Gmail, we request only the <code>https://www.googleapis.com/auth/gmail.send</code> permission to send application emails that you explicitly review and approve. "
         "We do not read your inbox, sell user data, or send unattended emails. Stored OAuth tokens are encrypted at rest and can be disconnected at any time.</p>"
         "<h2>AI Processing & Payments</h2>"
         "<p>Job screenshots and resume text are processed via Google Gemini solely to extract job details, match skills, and draft your application email. "
         "Payments are processed securely via Razorpay; we never store card or bank credentials.</p>"
-        "<p><a href='/'>Back to Job Email Agent</a></p></body></html>"
+        "<p><a href='/'>Back to Apliora AI</a></p></body></html>"
     )
 
 
 @app.get("/terms", response_class=HTMLResponse)
 def terms_of_service() -> HTMLResponse:
     return HTMLResponse(
-        "<!doctype html><html lang='en'><head><meta charset='utf-8'><title>Terms of Service — Job Email Agent</title>"
-        "<style>body{font-family:system-ui,sans-serif;max-width:760px;margin:40px auto;padding:0 20px;line-height:1.6;color:#0f172a}</style></head><body>"
-        "<h1>Terms of Service — Job Email Agent</h1>"
-        "<p>Job Email Agent is an AI-assisted job application tool. You are responsible for reviewing every recipient address, subject line, message body, and attached resume before approving delivery through your connected Gmail account.</p>"
-        "<p>Subscription quotas (daily AI credits, email sends, and pass durations) are enforced per plan. Paid subscriptions may be cancelled at any time from Plans & Billing.</p>"
-        "<p><a href='/'>Back to Job Email Agent</a></p></body></html>"
+        "<!doctype html><html lang='en'><head><meta charset='utf-8'><title>Terms of Service — Apliora AI</title>"
+        "<style>body{font-family:system-ui,sans-serif;max-width:760px;margin:40px auto;padding:0 20px;line-height:1.6;background:#070b14;color:#e2e8f0}a{color:#60a5fa}</style></head><body>"
+        "<h1>Terms of Service — Apliora AI</h1>"
+        "<p>Apliora AI is an AI-assisted career application workspace. You are responsible for reviewing every recipient address, subject line, message body, and attached resume before approving delivery through your connected Gmail account.</p>"
+        "<p>Subscription quotas (daily AI credits, email sends, and pass durations) are enforced per plan. Paid subscriptions may be cancelled at any time from Subscription & Billing.</p>"
+        "<p><a href='/'>Back to Apliora AI</a></p></body></html>"
     )
 
 
@@ -1135,6 +1138,14 @@ if (DIST_DIR / "assets").exists():
     app.mount("/assets", StaticFiles(directory=str(DIST_DIR / "assets")), name="assets")
 
 
+@app.get("/favicon.svg")
+def favicon():
+    for candidate in (DIST_DIR / "favicon.svg", config.ROOT / "frontend" / "public" / "favicon.svg"):
+        if candidate.exists():
+            return Response(content=candidate.read_bytes(), media_type="image/svg+xml")
+    raise HTTPException(404, "Favicon not found.")
+
+
 @app.get("/", response_class=HTMLResponse)
 def home() -> HTMLResponse:
     dist_index = DIST_DIR / "index.html"
@@ -1143,4 +1154,4 @@ def home() -> HTMLResponse:
     fallback = config.ROOT / "frontend" / "index.html"
     if fallback.exists():
         return HTMLResponse(fallback.read_text(encoding="utf-8"))
-    return HTMLResponse("<h1>Job Email Agent</h1><p>Build the frontend with npm run build.</p>")
+    return HTMLResponse("<h1>Apliora AI</h1><p>Build the frontend with npm run build.</p>")

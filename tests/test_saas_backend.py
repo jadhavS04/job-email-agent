@@ -410,6 +410,11 @@ def test_spa_and_swagger_served(client):
     home = client.get("/")
     assert home.status_code == 200
     assert '<div id="root"></div>' in home.text
+    assert "Apliora AI" in home.text
+
+    fav = client.get("/favicon.svg")
+    assert fav.status_code == 200
+    assert "image/svg+xml" in fav.headers["content-type"]
 
     docs = client.get("/docs")
     assert docs.status_code == 200
