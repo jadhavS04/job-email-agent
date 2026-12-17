@@ -1,0 +1,16 @@
+.git
+.env
+.env.*
+!.env.example
+credentials.json
+profile.md
+data
+uploads
+resumes
+.venv
+venv
+frontend/node_modules
+frontend/dist
+__pycache__
+*.pyc
+.pytest_cache

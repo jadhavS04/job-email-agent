@@ -1,0 +1,76 @@
+databases:
+  - name: job-email-agent-db
+    plan: free
+    databaseName: job_email_agent
+    user: job_email_agent
+
+services:
+  - type: web
+    name: job-email-agent
+    runtime: docker
+    branch: production-upgrade
+    plan: starter
+    healthCheckPath: /api/ready
+    disk:
+      name: job-email-agent-storage
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: APP_ENV
+        value: production
+      - key: DRY_RUN
+        value: "true"
+      - key: AUTOPILOT_ENABLED
+        value: "false"
+      - key: DEFAULT_PLAN
+        value: free
+      - key: GEMINI_FREE_MODEL
+        value: gemini-3.5-flash-lite
+      - key: GEMINI_PAID_MODEL
+        value: gemini-3.8-flash
+      - key: AI_MONTHLY_SPEND_CAP_USD
+        value: "20.0"
+      - key: FREE_DAILY_AI_CREDITS
+        value: "5"
+      - key: FREE_MONTHLY_AI_CREDITS
+        value: "50"
+      - key: DATA_DIR
+        value: /var/data
+      - key: STORAGE_BACKEND
+        value: local
+      - key: DATABASE_URL
+        fromDatabase:
+          name: job-email-agent-db
+          property: connectionString
+      - key: SECRET_KEY
+        generateValue: true
+      - key: APP_BASE_URL
+        sync: false
+      - key: CORS_ORIGINS
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: GOOGLE_CLIENT_SECRET
+        sync: false
+      - key: GOOGLE_OAUTH_REDIRECT_URI
+        sync: false
+      - key: TEST_EMAIL_ADDRESS
+        sync: false
+      - key: RAZORPAY_KEY_ID
+        sync: false
+      - key: RAZORPAY_KEY_SECRET
+        sync: false
+      - key: RAZORPAY_WEBHOOK_SECRET
+        sync: false
+      - key: SMTP_HOST
+        sync: false
+      - key: SMTP_PORT
+        value: "587"
+      - key: SMTP_USER
+        sync: false
+      - key: SMTP_PASS
+        sync: false
+      - key: SMTP_FROM
+        sync: false

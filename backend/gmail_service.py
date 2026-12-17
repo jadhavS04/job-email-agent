@@ -12,9 +12,19 @@ from typing import Any
 
 from fastapi import HTTPException
 
-from . import ai_router, billing, config, db, security
+from . import ai_router, billing, config, db, security, storage
 
 GMAIL_SCOPES = ["https://www.googleapis.com/auth/gmail.send"]
+
+
+def _default_redirect_uri() -> str:
+    explicit = os.getenv("GOOGLE_OAUTH_REDIRECT_URI", "").strip()
+    if explicit:
+        return explicit
+    base = os.getenv("APP_BASE_URL", "").strip().rstrip("/")
+    if base:
+        return f"{base}/oauth2callback"
+    return "http://127.0.0.1:8000/oauth2callback"
 
 
 def _oauth_flow(state: str | None = None):
@@ -23,7 +33,7 @@ def _oauth_flow(state: str | None = None):
     client_file = config.ROOT / os.getenv("GOOGLE_OAUTH_CLIENT_FILE", "credentials.json")
     client_id = os.getenv("GOOGLE_CLIENT_ID", "").strip()
     client_secret = os.getenv("GOOGLE_CLIENT_SECRET", "").strip()
-    redirect_uri = os.getenv("GOOGLE_OAUTH_REDIRECT_URI", "http://127.0.0.1:8000/oauth2callback").strip()
+    redirect_uri = _default_redirect_uri()
 
     if client_file.exists():
         flow = Flow.from_client_secrets_file(str(client_file), scopes=GMAIL_SCOPES, state=state)
@@ -360,15 +370,17 @@ def send_approved_job(
         msg.set_content(row["email_body"])
         attached_filename = None
         if resume_row:
-            rpath = Path(resume_row["storage_path"])
-            if rpath.exists():
+            try:
+                pdf_bytes = storage.read_bytes(resume_row["storage_path"])
                 msg.add_attachment(
-                    rpath.read_bytes(),
+                    pdf_bytes,
                     maintype="application",
                     subtype="pdf",
                     filename=resume_row["filename"],
                 )
                 attached_filename = resume_row["filename"]
+            except FileNotFoundError:
+                pass
         encoded = base64.urlsafe_b64encode(msg.as_bytes()).decode("utf-8")
         result = service.users().messages().send(userId="me", body={"raw": encoded}).execute()
         msg_id = str(result.get("id", ""))

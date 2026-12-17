@@ -12,8 +12,17 @@ from dotenv import load_dotenv
 ROOT = Path(__file__).resolve().parent.parent
 load_dotenv(ROOT / ".env")
 
-DATA_DIR = ROOT / "data"
-UPLOADS_DIR = ROOT / "uploads"
+
+def _resolve_data_dir() -> Path:
+    raw = os.getenv("DATA_DIR", "").strip()
+    if raw:
+        p = Path(raw)
+        return p if p.is_absolute() else (ROOT / p)
+    return ROOT / "data"
+
+
+DATA_DIR = _resolve_data_dir()
+UPLOADS_DIR = (DATA_DIR / "uploads") if os.getenv("DATA_DIR", "").strip() else (ROOT / "uploads")
 RESUMES_DIR = DATA_DIR / "resumes"
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
@@ -35,8 +44,19 @@ def get_secret_key() -> str:
     return _EPHEMERAL_DEV_SECRET
 
 
+def get_database_url() -> str:
+    raw = os.getenv("DATABASE_URL", "").strip()
+    if raw.startswith("postgres://"):
+        return "postgresql://" + raw[len("postgres://") :]
+    return raw
+
+
+def is_postgres() -> bool:
+    return get_database_url().startswith("postgresql://")
+
+
 def get_db_path() -> Path:
-    db_url = os.getenv("DATABASE_URL", "").strip()
+    db_url = get_database_url()
     if db_url.startswith("sqlite:///"):
         raw = db_url[len("sqlite:///"):]
         path = Path(raw)
@@ -47,9 +67,28 @@ def get_db_path() -> Path:
     raw_path = os.getenv("DATABASE_PATH", "data/job_agent.sqlite3").strip() or "data/job_agent.sqlite3"
     path = Path(raw_path)
     if not path.is_absolute():
-        path = ROOT / path
+        path = DATA_DIR / path.name if os.getenv("DATA_DIR", "").strip() else (ROOT / path)
     path.parent.mkdir(parents=True, exist_ok=True)
     return path
+
+
+def get_cors_origins() -> list[str]:
+    defaults = [
+        "http://127.0.0.1:8000",
+        "http://localhost:8000",
+        "http://127.0.0.1:5173",
+        "http://localhost:5173",
+    ]
+    raw = os.getenv("CORS_ORIGINS", "").strip()
+    origins = [o.strip().rstrip("/") for o in raw.split(",") if o.strip()] if raw else list(defaults)
+    base = os.getenv("APP_BASE_URL", "").strip().rstrip("/")
+    if base and base not in origins:
+        origins.append(base)
+    return origins
+
+
+def get_storage_backend() -> str:
+    return (os.getenv("STORAGE_BACKEND", "local").strip().lower() or "local")
 
 
 def is_dry_run() -> bool:
