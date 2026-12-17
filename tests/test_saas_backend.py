@@ -517,5 +517,80 @@ def test_50_image_batch_cannot_burn_ai_credits(client, monkeypatch):
     assert ai_calls["count"] == 5
 
 
+def test_readiness_legal_pages_storage_s3_and_refund_reconcile(client, monkeypatch):
+    # Readiness & security headers
+    ready = client.get("/api/ready", headers={"X-Forwarded-For": "203.0.113.9, 10.0.0.1"})
+    assert ready.status_code == 200
+    assert ready.json()["database"] == "ok"
+    assert ready.json()["dialect"] == "sqlite"
+    assert ready.headers["X-Content-Type-Options"] == "nosniff"
+    assert "X-Request-Id" in ready.headers
+    assert main._client_ip(type("Req", (), {"headers": {"X-Forwarded-For": "203.0.113.9, 10.0.0.1"}, "client": None})()) == "203.0.113.9"
+
+    # Legal pages for Google OAuth / Razorpay onboarding
+    assert client.get("/privacy").status_code == 200
+    assert client.get("/terms").status_code == 200
+
+    # PostgreSQL SQL translation sanity check
+    assert db._translate_sql("SELECT * FROM users WHERE email=? AND note='why?'") == "SELECT * FROM users WHERE email=%s AND note='why?'"
+    assert "SERIAL PRIMARY KEY" in db.SCHEMA_POSTGRES
+
+    # S3 storage backend abstraction check with mocked boto3 client
+    from backend import storage
+    s3_store = {}
+
+    class FakeBody:
+        def __init__(self, data):
+            self._data = data
+        def read(self):
+            return self._data
+
+    class FakeS3:
+        def put_object(self, Bucket, Key, Body, ContentType):
+            s3_store[(Bucket, Key)] = Body
+        def get_object(self, Bucket, Key):
+            return {"Body": FakeBody(s3_store[(Bucket, Key)])}
+        def delete_object(self, Bucket, Key):
+            s3_store.pop((Bucket, Key), None)
+
+    monkeypatch.setenv("STORAGE_BACKEND", "s3")
+    monkeypatch.setenv("S3_BUCKET", "jea-test-bucket")
+    monkeypatch.setattr(storage, "_s3_client", lambda: FakeS3())
+    ref = storage.save_bytes("resumes", "u1", "cv.pdf", b"%PDF-1.4 test", "application/pdf")
+    assert ref == "s3://jea-test-bucket/resumes/u1/cv.pdf"
+    assert storage.read_bytes(ref) == b"%PDF-1.4 test"
+    storage.delete_object(ref)
+    assert s3_store == {}
+    monkeypatch.setenv("STORAGE_BACKEND", "local")
+
+    # Refund webhook & reconcile endpoint check
+    headers = register_and_headers(client, "PayUser", "pay@example.com")
+    import razorpay
+
+    class FakeOrderAPI:
+        def create(self, payload):
+            return {"id": "order_ref_1", "amount": payload["amount"], "currency": "INR"}
+        def payments(self, order_id):
+            return {"items": [{"id": "pay_rec_1", "status": "captured", "amount": 4900}]}
+
+    class FakeRzpClient:
+        def __init__(self, auth):
+            self.order = FakeOrderAPI()
+
+    monkeypatch.setattr(razorpay, "Client", FakeRzpClient)
+    assert client.post("/api/billing/razorpay/order", headers=headers, json={"plan": "sprint"}).status_code == 200
+    rec = client.post("/api/billing/reconcile", headers=headers)
+    assert rec.status_code == 200
+    assert rec.json()["reconciled"] == 1
+    assert rec.json()["activated_plan"] == "sprint"
+
+    refund_body = json.dumps({"event": "payment.refunded", "payload": {"payment": {"entity": {"id": "pay_rec_1", "order_id": "order_ref_1"}}}}).encode()
+    refund_sig = hmac.new(b"whsec_test_123", refund_body, hashlib.sha256).hexdigest()
+    rf = client.post("/api/billing/razorpay/webhook", content=refund_body, headers={"X-Razorpay-Signature": refund_sig, "X-Razorpay-Event-Id": "evt_refund_1"})
+    assert rf.status_code == 200
+    assert client.get("/api/model", headers=headers).json()["plan"] == "free"
+
+
+
 
 

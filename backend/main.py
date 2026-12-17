@@ -5,8 +5,11 @@ import csv
 import hashlib
 import io
 import json
+import logging
+import mimetypes
 import os
 import secrets
+import time
 import uuid
 from contextlib import asynccontextmanager
 from datetime import timedelta
@@ -15,11 +18,15 @@ from typing import Any
 
 from fastapi import BackgroundTasks, Depends, FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, StreamingResponse
+from fastapi.responses import HTMLResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import ai_router, billing, config, db, gmail_service, security
+from . import ai_router, billing, config, db, gmail_service, mailer, security, storage
+
+logger = logging.getLogger("job_email_agent")
+if not logger.handlers:
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
 
 
 @asynccontextmanager
@@ -32,16 +39,31 @@ app = FastAPI(title="Job Email Agent", version="2.0.0", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "http://127.0.0.1:8000",
-        "http://localhost:8000",
-        "http://127.0.0.1:5173",
-        "http://localhost:5173",
-    ],
+    allow_origins=config.get_cors_origins(),
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["Authorization", "Content-Type"],
 )
+
+
+@app.middleware("http")
+async def observability_and_security_headers(request: Request, call_next):
+    request_id = request.headers.get("X-Request-Id") or uuid.uuid4().hex[:12]
+    start = time.perf_counter()
+    try:
+        response = await call_next(request)
+    except Exception:
+        duration_ms = round((time.perf_counter() - start) * 1000, 2)
+        logger.exception(json.dumps({"event": "request_error", "request_id": request_id, "method": request.method, "path": request.url.path, "duration_ms": duration_ms}))
+        raise
+    duration_ms = round((time.perf_counter() - start) * 1000, 2)
+    response.headers["X-Request-Id"] = request_id
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "SAMEORIGIN"
+    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    if not request.url.path.startswith("/assets"):
+        logger.info(json.dumps({"event": "http_request", "request_id": request_id, "method": request.method, "path": request.url.path, "status": response.status_code, "duration_ms": duration_ms}))
+    return response
 
 
 # ---------- Pydantic schemas ----------
@@ -103,6 +125,9 @@ class ResolveUncertainPayload(BaseModel):
 # ---------- Helpers ----------
 
 def _client_ip(request: Request) -> str:
+    xff = request.headers.get("X-Forwarded-For", "").strip()
+    if xff:
+        return xff.split(",")[0].strip() or "unknown"
     return (request.client.host if request.client else "unknown") or "unknown"
 
 
@@ -179,6 +204,24 @@ def health() -> dict[str, Any]:
         "version": "2.0.0",
         "dry_run": config.is_dry_run(),
         "autopilot_enabled": config.is_autopilot_enabled(),
+    }
+
+
+@app.get("/api/ready")
+def readiness() -> dict[str, Any]:
+    try:
+        db_status = db.ping()
+    except Exception as exc:
+        raise HTTPException(503, f"Database unavailable: {str(exc)[:120]}") from exc
+    return {
+        "status": "ready",
+        "database": db_status["database"],
+        "dialect": db_status["dialect"],
+        "storage": config.get_storage_backend(),
+        "env": config.get_app_env(),
+        "dry_run": config.is_dry_run(),
+        "autopilot_enabled": config.is_autopilot_enabled(),
+        "gemini_configured": bool(os.getenv("GEMINI_API_KEY", "").strip()),
     }
 
 
@@ -310,7 +353,13 @@ def request_password_reset(payload: PasswordResetRequestPayload, request: Reques
             "INSERT INTO password_resets(id, user_id, token_hash, expires_at, created_at) VALUES(?,?,?,?,?)",
             (str(uuid.uuid4()), user["id"], security.hash_token(raw_token), expires, db.iso_now()),
         )
-    result: dict[str, Any] = {"requested": True, "message": "Password reset token generated."}
+    base_url = os.getenv("APP_BASE_URL", "http://127.0.0.1:8000").strip() or "http://127.0.0.1:8000"
+    emailed = mailer.send_password_reset_email(email, raw_token, base_url)
+    result: dict[str, Any] = {
+        "requested": True,
+        "email_sent": emailed,
+        "message": "Password reset instructions sent." if emailed else "Password reset token generated.",
+    }
     if config.get_app_env() != "production":
         result["dev_reset_token"] = raw_token
     return result
@@ -377,13 +426,10 @@ async def upload_resume(
         raise HTTPException(400, str(exc)) from exc
 
     resume_id = str(uuid.uuid4())
-    user_dir = config.RESUMES_DIR / user["id"]
-    user_dir.mkdir(parents=True, exist_ok=True)
     safe_name = Path(file.filename or "resume.pdf").name
     if not safe_name.lower().endswith(".pdf"):
         safe_name = f"{safe_name}.pdf"
-    dest = user_dir / f"{resume_id}.pdf"
-    dest.write_bytes(content)
+    storage_ref = storage.save_bytes("resumes", user["id"], f"{resume_id}.pdf", content, "application/pdf")
 
     now_iso = db.iso_now()
     with db.connect() as con:
@@ -391,7 +437,7 @@ async def upload_resume(
         con.execute(
             "INSERT INTO resumes(id, user_id, filename, storage_path, file_size, parsed_text, is_active, created_at) "
             "VALUES(?,?,?,?,?,?,1,?)",
-            (resume_id, user["id"], safe_name[:180], str(dest), len(content), parsed_text, now_iso),
+            (resume_id, user["id"], safe_name[:180], storage_ref, len(content), parsed_text, now_iso),
         )
     return {
         "id": resume_id,
@@ -420,11 +466,12 @@ def preview_resume(resume_id: str, user: dict[str, Any] = Depends(security.get_c
         row = con.execute("SELECT filename, storage_path FROM resumes WHERE id=? AND user_id=?", (resume_id, user["id"])).fetchone()
     if not row:
         raise HTTPException(404, "Resume not found.")
-    path = Path(row["storage_path"])
-    if not path.exists():
-        raise HTTPException(404, "Resume file missing from storage.")
-    return FileResponse(
-        path=path,
+    try:
+        pdf_bytes = storage.read_bytes(row["storage_path"])
+    except FileNotFoundError as exc:
+        raise HTTPException(404, "Resume file missing from storage.") from exc
+    return Response(
+        content=pdf_bytes,
         media_type="application/pdf",
         headers={"Content-Disposition": f'inline; filename="{row["filename"]}"'},
     )
@@ -437,9 +484,7 @@ def delete_resume(resume_id: str, user: dict[str, Any] = Depends(security.get_cu
         if not row:
             raise HTTPException(404, "Resume not found.")
         con.execute("DELETE FROM resumes WHERE id=? AND user_id=?", (resume_id, user["id"]))
-    path = Path(row["storage_path"])
-    if path.exists():
-        path.unlink(missing_ok=True)
+    storage.delete_object(row["storage_path"])
     return {"deleted": True}
 
 
@@ -522,8 +567,6 @@ async def upload_screenshots(
     selected_tone = tone if tone in plan.allowed_tones else plan.allowed_tones[0]
 
     accepted, skipped = [], []
-    user_upload_dir = config.UPLOADS_DIR / user["id"]
-    user_upload_dir.mkdir(parents=True, exist_ok=True)
 
     for idx, file in enumerate(files):
         if idx >= plan.max_batch_upload:
@@ -534,7 +577,7 @@ async def upload_screenshots(
             continue
         content = await file.read()
         try:
-            ext, _ = security.validate_image_upload(file.filename, content)
+            ext, mime = security.validate_image_upload(file.filename, content)
         except ValueError as exc:
             skipped.append({"filename": file.filename, "reason": str(exc)})
             continue
@@ -576,8 +619,7 @@ async def upload_screenshots(
             continue
 
         app_id = str(uuid.uuid4())
-        dest = user_upload_dir / f"{target_job_id}{ext}"
-        dest.write_bytes(content)
+        storage_ref = storage.save_bytes("uploads", user["id"], f"{target_job_id}{ext}", content, mime)
         now_iso = db.iso_now()
 
         with db.connect() as con:
@@ -586,7 +628,7 @@ async def upload_screenshots(
                 INSERT INTO jobs(id, user_id, filename, image_path, sha256, source, extraction_status, status, created_at, updated_at)
                 VALUES(?,?,?,?,?,'screenshot','QUEUED','QUEUED',?,?)
                 """,
-                (target_job_id, user["id"], Path(file.filename or dest.name).name[:180], str(dest), digest, now_iso, now_iso),
+                (target_job_id, user["id"], Path(file.filename or f"{target_job_id}{ext}").name[:180], storage_ref, digest, now_iso, now_iso),
             )
             con.execute(
                 """
@@ -701,10 +743,12 @@ def get_job_screenshot(job_id: str, user: dict[str, Any] = Depends(security.get_
         row = con.execute("SELECT image_path, filename FROM jobs WHERE id=? AND user_id=?", (job_id, user["id"])).fetchone()
     if not row:
         raise HTTPException(404, "Screenshot not found.")
-    path = Path(row["image_path"])
-    if not path.exists():
-        raise HTTPException(404, "Screenshot file missing from storage.")
-    return FileResponse(path=path)
+    try:
+        img_bytes = storage.read_bytes(row["image_path"])
+    except FileNotFoundError as exc:
+        raise HTTPException(404, "Screenshot file missing from storage.") from exc
+    media_type = mimetypes.guess_type(row["image_path"])[0] or "image/png"
+    return Response(content=img_bytes, media_type=media_type)
 
 
 @app.put("/api/jobs/{job_id}/details")
@@ -1046,6 +1090,42 @@ async def razorpay_webhook(request: Request) -> dict[str, Any]:
 @app.post("/api/billing/cancel")
 def cancel_subscription(user: dict[str, Any] = Depends(security.get_current_user)) -> dict[str, Any]:
     return billing.cancel_subscription(user["id"])
+
+
+@app.post("/api/billing/reconcile")
+def reconcile_orders(user: dict[str, Any] = Depends(security.get_current_user)) -> dict[str, Any]:
+    return billing.reconcile_pending_orders(user["id"])
+
+
+# ---------- Legal Pages (Required for OAuth & Payment Onboarding) ----------
+
+@app.get("/privacy", response_class=HTMLResponse)
+def privacy_policy() -> HTMLResponse:
+    return HTMLResponse(
+        "<!doctype html><html lang='en'><head><meta charset='utf-8'><title>Privacy Policy — Job Email Agent</title>"
+        "<style>body{font-family:system-ui,sans-serif;max-width:760px;margin:40px auto;padding:0 20px;line-height:1.6;color:#0f172a}</style></head><body>"
+        "<h1>Privacy Policy — Job Email Agent</h1>"
+        "<p>Job Email Agent collects only the account details, PDF resumes, job screenshots, and application drafts you explicitly upload.</p>"
+        "<h2>Google Gmail API & Limited Use</h2>"
+        "<p>When you connect Gmail, we request only the <code>https://www.googleapis.com/auth/gmail.send</code> permission to send application emails that you explicitly review and approve. "
+        "We do not read your inbox, sell user data, or send unattended emails. Stored OAuth tokens are encrypted at rest and can be disconnected at any time.</p>"
+        "<h2>AI Processing & Payments</h2>"
+        "<p>Job screenshots and resume text are processed via Google Gemini solely to extract job details, match skills, and draft your application email. "
+        "Payments are processed securely via Razorpay; we never store card or bank credentials.</p>"
+        "<p><a href='/'>Back to Job Email Agent</a></p></body></html>"
+    )
+
+
+@app.get("/terms", response_class=HTMLResponse)
+def terms_of_service() -> HTMLResponse:
+    return HTMLResponse(
+        "<!doctype html><html lang='en'><head><meta charset='utf-8'><title>Terms of Service — Job Email Agent</title>"
+        "<style>body{font-family:system-ui,sans-serif;max-width:760px;margin:40px auto;padding:0 20px;line-height:1.6;color:#0f172a}</style></head><body>"
+        "<h1>Terms of Service — Job Email Agent</h1>"
+        "<p>Job Email Agent is an AI-assisted job application tool. You are responsible for reviewing every recipient address, subject line, message body, and attached resume before approving delivery through your connected Gmail account.</p>"
+        "<p>Subscription quotas (daily AI credits, email sends, and pass durations) are enforced per plan. Paid subscriptions may be cancelled at any time from Plans & Billing.</p>"
+        "<p><a href='/'>Back to Job Email Agent</a></p></body></html>"
+    )
 
 
 # ---------- Frontend SPA Serving ----------

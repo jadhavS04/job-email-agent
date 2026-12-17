@@ -201,6 +201,14 @@ export default function App() {
           <button className="btn sm" onClick={handleLogout}>
             Sign out
           </button>
+          <div style={{ display: "flex", gap: 10, fontSize: 12 }}>
+            <a href="/privacy" target="_blank" rel="noreferrer" style={{ color: "#94a3b8" }}>
+              Privacy
+            </a>
+            <a href="/terms" target="_blank" rel="noreferrer" style={{ color: "#94a3b8" }}>
+              Terms
+            </a>
+          </div>
         </div>
       </aside>
 
@@ -447,6 +455,10 @@ function AuthScreen({ health, onSuccess, notify }) {
                 : "Confirm New Password"}
             </button>
           </form>
+          <p className="muted" style={{ marginTop: 14, textAlign: "center" }}>
+            <a href="/privacy" target="_blank" rel="noreferrer">Privacy Policy</a> ·{" "}
+            <a href="/terms" target="_blank" rel="noreferrer">Terms of Service</a>
+          </p>
         </div>
       </section>
     </div>
@@ -1452,18 +1464,39 @@ function BillingView({ plans, usage, history, onRefresh, notify }) {
               {usage?.subscription?.expires_at && ` · Valid until ${new Date(usage.subscription.expires_at).toLocaleDateString()}`}
             </p>
           </div>
-          {activePlan !== "free" && (
+          <div style={{ display: "flex", gap: 8 }}>
             <button
-              className="btn danger sm"
+              className="btn sm"
               onClick={async () => {
-                await api.cancelSubscription();
-                notify("Subscription cancelled.");
-                await onRefresh();
+                try {
+                  const res = await api.reconcileBilling();
+                  notify(
+                    res.reconciled
+                      ? `Reconciled ${res.reconciled} payment(s); active plan: ${res.activated_plan}.`
+                      : "No pending captured orders found.",
+                    res.reconciled ? "success" : "info"
+                  );
+                  await onRefresh();
+                } catch (err) {
+                  notify(err.message, "error");
+                }
               }}
             >
-              Cancel Subscription
+              Sync Pending Payments
             </button>
-          )}
+            {activePlan !== "free" && (
+              <button
+                className="btn danger sm"
+                onClick={async () => {
+                  await api.cancelSubscription();
+                  notify("Subscription cancelled.");
+                  await onRefresh();
+                }}
+              >
+                Cancel Subscription
+              </button>
+            )}
+          </div>
         </div>
       </div>
 

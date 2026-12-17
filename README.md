@@ -59,3 +59,7 @@ AUTOPILOT_ENABLED=false
 ```powershell
 .\.venv\Scripts\python.exe -m pytest -v
 ```
+
+## Public Staging & Production Deployment (Render)
+
+See [docs/RENDER_DEPLOYMENT.md](docs/RENDER_DEPLOYMENT.md) and [render.yaml](render.yaml) for Render PostgreSQL, persistent storage (`/var/data` or S3), Google OAuth Web client setup, Razorpay Test Mode webhooks, `/api/ready`, `/privacy`, `/terms`, and rollback steps.

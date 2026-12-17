@@ -154,7 +154,7 @@ def reserve_ai_credit(user_id: str, job_id: str = "", reason: str = "extract") -
     period_start = max(month_start, pass_start) if pass_start else month_start
 
     with db.connect() as con:
-        con.execute("BEGIN IMMEDIATE")
+        db.begin_immediate(con, user_id)
         daily = con.execute(
             "SELECT COUNT(*) AS n FROM usage_records WHERE user_id=? AND operation_type='ai_credit' AND created_at>=?",
             (user_id, day_start),
@@ -388,12 +388,74 @@ def process_razorpay_webhook(raw_body: bytes, signature: str, header_event_id: s
                 (payment_id, db.iso_now(), order_id),
             )
 
+    elif event_type in {"payment.refunded", "refund.processed"}:
+        refund_entity = event.get("payload", {}).get("refund", {}).get("entity", {})
+        refund_pay_id = payment_id or refund_entity.get("payment_id") or ""
+        if refund_pay_id or order_id:
+            now_iso = db.iso_now()
+            with db.connect() as con:
+                row = con.execute(
+                    "SELECT id, user_id FROM payments WHERE payment_id=? OR id=?",
+                    (refund_pay_id, order_id),
+                ).fetchone()
+                if row:
+                    con.execute("UPDATE payments SET status='REFUNDED', updated_at=? WHERE id=?", (now_iso, row["id"]))
+                    con.execute(
+                        "UPDATE subscriptions SET status='refunded', updated_at=? WHERE user_id=? AND provider_order_id=? AND status='active'",
+                        (now_iso, row["user_id"], row["id"]),
+                    )
+
     with db.connect() as con:
         con.execute(
-            "INSERT OR IGNORE INTO webhook_events(event_id, provider, event_type, payload_hash, processed_at) VALUES(?,?,?,?,?)",
+            "INSERT INTO webhook_events(event_id, provider, event_type, payload_hash, processed_at) "
+            "VALUES(?,?,?,?,?) ON CONFLICT(event_id) DO NOTHING",
             (event_id, "razorpay", event_type, payload_hash, db.iso_now()),
         )
     return {"received": True, "duplicate": False, "event": event_type}
+
+
+def reconcile_pending_orders(user_id: str) -> dict[str, Any]:
+    """Reconcile CREATED Razorpay orders against Razorpay Payments API if checkout callback was interrupted."""
+    key_id = os.getenv("RAZORPAY_KEY_ID", "").strip()
+    key_secret = os.getenv("RAZORPAY_KEY_SECRET", "").strip()
+    if not key_id or not key_secret:
+        raise HTTPException(503, "Razorpay keys are not configured.")
+
+    with db.connect() as con:
+        pending = [
+            dict(r)
+            for r in con.execute(
+                "SELECT id, plan_id, amount FROM payments WHERE user_id=? AND status='CREATED' ORDER BY created_at DESC LIMIT 10",
+                (user_id,),
+            ).fetchall()
+        ]
+    if not pending:
+        return {"reconciled": 0, "activated_plan": None}
+
+    import razorpay
+
+    client = razorpay.Client(auth=(key_id, key_secret))
+    reconciled = 0
+    activated_plan = None
+    for row in pending:
+        res = client.order.payments(row["id"])
+        items = res.get("items", []) if isinstance(res, dict) else []
+        captured = next((p for p in items if p.get("status") == "captured"), None)
+        if not captured:
+            continue
+        if int(captured.get("amount", 0)) != int(row["amount"]):
+            continue
+        pay_id = str(captured.get("id", ""))
+        now_iso = db.iso_now()
+        with db.connect() as con:
+            con.execute(
+                "UPDATE payments SET status='PAID', payment_id=?, updated_at=? WHERE id=? AND status='CREATED'",
+                (pay_id, now_iso, row["id"]),
+            )
+        activate_subscription(user_id, row["plan_id"], order_id=row["id"], payment_id=pay_id)
+        reconciled += 1
+        activated_plan = row["plan_id"]
+    return {"reconciled": reconciled, "activated_plan": activated_plan}
 
 
 def get_billing_history(user_id: str) -> dict[str, Any]:

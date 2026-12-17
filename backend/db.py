@@ -1,15 +1,21 @@
-"""SQLite persistence with clean connection closing and multi-user SaaS migrations."""
+"""Dual-backend database layer supporting SQLite (local/tests) and PostgreSQL (Render production)."""
 from __future__ import annotations
 
 import sqlite3
 from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Iterator
+from typing import Any, Iterator
 
 from . import config
 
-SCHEMA = """
+SCHEMA_SQLITE = """
+CREATE TABLE IF NOT EXISTS schema_migrations (
+    version INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    applied_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS users (
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL,
@@ -216,6 +222,14 @@ CREATE INDEX IF NOT EXISTS idx_jobs_user_sha ON jobs(user_id, sha256);
 CREATE INDEX IF NOT EXISTS idx_payments_user ON payments(user_id, created_at DESC);
 """
 
+SCHEMA_POSTGRES = (
+    SCHEMA_SQLITE
+    .replace("INTEGER PRIMARY KEY AUTOINCREMENT", "SERIAL PRIMARY KEY")
+    .replace("REAL NOT NULL DEFAULT 0.0", "DOUBLE PRECISION NOT NULL DEFAULT 0.0")
+    + "\n"
+    + POST_MIGRATION_INDEXES
+)
+
 
 def utcnow() -> datetime:
     return datetime.now(timezone.utc)
@@ -225,54 +239,140 @@ def iso_now() -> str:
     return utcnow().isoformat()
 
 
-def _existing_columns(con: sqlite3.Connection, table: str) -> set[str]:
+def _translate_sql(sql: str) -> str:
+    """Translate SQLite '?' placeholders to PostgreSQL '%s' outside string literals."""
+    out: list[str] = []
+    in_single = False
+    for ch in sql:
+        if ch == "'":
+            in_single = not in_single
+            out.append(ch)
+        elif ch == "?" and not in_single:
+            out.append("%s")
+        else:
+            out.append(ch)
+    return "".join(out)
+
+
+class CompatConnection:
+    """Thin wrapper normalizing SQLite and psycopg3 connection interfaces."""
+
+    def __init__(self, raw_con: Any, dialect: str) -> None:
+        self._con = raw_con
+        self.dialect = dialect
+
+    def execute(self, sql: str, params: tuple[Any, ...] | list[Any] = ()) -> Any:
+        if self.dialect == "postgres":
+            translated = _translate_sql(sql)
+            return self._con.execute(translated, params)
+        return self._con.execute(sql, params)
+
+    def executescript(self, script: str) -> None:
+        if self.dialect == "postgres":
+            for stmt in script.split(";"):
+                s = stmt.strip()
+                if s:
+                    self._con.execute(s)
+        else:
+            self._con.executescript(script)
+
+
+def _existing_columns_sqlite(con: sqlite3.Connection, table: str) -> set[str]:
     return {row["name"] for row in con.execute(f"PRAGMA table_info({table})").fetchall()}
 
 
-def _ensure_column(con: sqlite3.Connection, table: str, column: str, definition: str) -> None:
-    if column not in _existing_columns(con, table):
+def _ensure_column_sqlite(con: sqlite3.Connection, table: str, column: str, definition: str) -> None:
+    if column not in _existing_columns_sqlite(con, table):
         con.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
 
 
 @contextmanager
-def connect(db_path: Path | None = None) -> Iterator[sqlite3.Connection]:
+def connect(db_path: Path | None = None) -> Iterator[CompatConnection]:
+    if db_path is None and config.is_postgres():
+        import psycopg
+        from psycopg.rows import dict_row
+
+        url = config.get_database_url()
+        with closing(psycopg.connect(url, row_factory=dict_row, connect_timeout=10)) as raw:
+            try:
+                yield CompatConnection(raw, "postgres")
+                raw.commit()
+            except Exception:
+                raw.rollback()
+                raise
+        return
+
     path = db_path or config.get_db_path()
     path.parent.mkdir(parents=True, exist_ok=True)
-    with closing(sqlite3.connect(path, timeout=30.0, check_same_thread=False)) as con:
-        con.row_factory = sqlite3.Row
-        con.execute("PRAGMA foreign_keys=ON")
-        con.execute("PRAGMA journal_mode=WAL")
+    with closing(sqlite3.connect(path, timeout=30.0, check_same_thread=False)) as raw:
+        raw.row_factory = sqlite3.Row
+        raw.execute("PRAGMA foreign_keys=ON")
+        raw.execute("PRAGMA journal_mode=WAL")
         try:
-            yield con
-            con.commit()
+            yield CompatConnection(raw, "sqlite")
+            raw.commit()
         except Exception:
-            con.rollback()
+            raw.rollback()
             raise
+
+
+def begin_immediate(con: CompatConnection, lock_key: str) -> None:
+    if con.dialect == "postgres":
+        con.execute("SELECT pg_advisory_xact_lock(hashtext(?))", (lock_key,))
+    else:
+        con.execute("BEGIN IMMEDIATE")
+
+
+def ping(db_path: Path | None = None) -> dict[str, str]:
+    with connect(db_path) as con:
+        con.execute("SELECT 1").fetchone()
+        return {"database": "ok", "dialect": con.dialect}
 
 
 def init_db(db_path: Path | None = None) -> None:
     with connect(db_path) as con:
-        con.executescript(SCHEMA)
-        # Non-destructive column upgrades for pre-existing local SQLite databases
-        _ensure_column(con, "jobs", "user_id", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(con, "jobs", "required_skills", "TEXT NOT NULL DEFAULT '[]'")
-        _ensure_column(con, "jobs", "application_method", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(con, "jobs", "source", "TEXT NOT NULL DEFAULT 'screenshot'")
-        _ensure_column(con, "jobs", "extraction_status", "TEXT NOT NULL DEFAULT 'QUEUED'")
+        if con.dialect == "postgres":
+            con.executescript(SCHEMA_POSTGRES)
+        else:
+            con.executescript(SCHEMA_SQLITE)
+            raw = con._con
+            _ensure_column_sqlite(raw, "jobs", "user_id", "TEXT NOT NULL DEFAULT ''")
+            _ensure_column_sqlite(raw, "jobs", "required_skills", "TEXT NOT NULL DEFAULT '[]'")
+            _ensure_column_sqlite(raw, "jobs", "application_method", "TEXT NOT NULL DEFAULT ''")
+            _ensure_column_sqlite(raw, "jobs", "source", "TEXT NOT NULL DEFAULT 'screenshot'")
+            _ensure_column_sqlite(raw, "jobs", "extraction_status", "TEXT NOT NULL DEFAULT 'QUEUED'")
 
-        _ensure_column(con, "payments", "user_id", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(con, "payments", "plan_id", "TEXT NOT NULL DEFAULT 'free'")
-        _ensure_column(con, "payments", "currency", "TEXT NOT NULL DEFAULT 'INR'")
-        _ensure_column(con, "payments", "provider", "TEXT NOT NULL DEFAULT 'razorpay'")
-        _ensure_column(con, "payments", "payment_id", "TEXT DEFAULT ''")
-        _ensure_column(con, "payments", "signature", "TEXT DEFAULT ''")
-        _ensure_column(con, "payments", "updated_at", "TEXT NOT NULL DEFAULT ''")
+            _ensure_column_sqlite(raw, "payments", "user_id", "TEXT NOT NULL DEFAULT ''")
+            _ensure_column_sqlite(raw, "payments", "plan_id", "TEXT NOT NULL DEFAULT 'free'")
+            _ensure_column_sqlite(raw, "payments", "currency", "TEXT NOT NULL DEFAULT 'INR'")
+            _ensure_column_sqlite(raw, "payments", "provider", "TEXT NOT NULL DEFAULT 'razorpay'")
+            _ensure_column_sqlite(raw, "payments", "payment_id", "TEXT DEFAULT ''")
+            _ensure_column_sqlite(raw, "payments", "signature", "TEXT DEFAULT ''")
+            _ensure_column_sqlite(raw, "payments", "updated_at", "TEXT NOT NULL DEFAULT ''")
 
-        con.executescript(POST_MIGRATION_INDEXES)
+            con.executescript(POST_MIGRATION_INDEXES)
 
+        now_iso = iso_now()
+        con.execute(
+            "INSERT INTO schema_migrations(version, name, applied_at) VALUES(?,?,?) ON CONFLICT(version) DO NOTHING",
+            (1, "initial_saas_schema", now_iso),
+        )
+        # Recover interrupted send or background extraction jobs cleanly on startup
         con.execute(
             "UPDATE applications SET status='DELIVERY_UNCERTAIN', "
             "error='Server restarted during Gmail send. Verify Sent folder before retrying.', "
             "updated_at=? WHERE status='SENDING'",
-            (iso_now(),),
+            (now_iso,),
+        )
+        con.execute(
+            "UPDATE applications SET status='FAILED', "
+            "error='Server restarted during background AI processing. Click Retry Processing.', "
+            "updated_at=? WHERE status IN ('QUEUED', 'EXTRACTING', 'GENERATING')",
+            (now_iso,),
+        )
+        con.execute(
+            "UPDATE jobs SET extraction_status='FAILED', status='FAILED', "
+            "error='Server restarted during background AI processing. Click Retry Processing.', "
+            "updated_at=? WHERE status IN ('QUEUED', 'EXTRACTING', 'GENERATING')",
+            (now_iso,),
         )
