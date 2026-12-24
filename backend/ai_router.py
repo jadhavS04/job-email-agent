@@ -210,7 +210,7 @@ def compute_skill_match(required_skills: list[str], description: str, candidate_
 def analyze_image(user_id: str, job_id: str, plan_id: str, image_path: Path | str) -> dict[str, Any]:
     from google.genai import types
 
-    mime = IMAGE_TYPES.get(image_path.suffix.lower())
+    mime = IMAGE_TYPES.get(Path(str(image_path)).suffix.lower())
     if not mime:
         raise RuntimeError("Unsupported image type.")
 
