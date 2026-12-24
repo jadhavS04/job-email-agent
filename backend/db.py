@@ -178,7 +178,9 @@ CREATE TABLE IF NOT EXISTS payments (
     signature TEXT DEFAULT '',
     status TEXT NOT NULL DEFAULT 'CREATED',
     created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL DEFAULT ''
+    updated_at TEXT NOT NULL DEFAULT '',
+    promo_reward_id TEXT,
+    discount_paise INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS webhook_events (
@@ -213,6 +215,29 @@ CREATE TABLE IF NOT EXISTS usage_events (
     job_id TEXT NOT NULL,
     event_type TEXT NOT NULL,
     created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS promo_successes (
+    job_id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_promo_successes_user ON promo_successes(user_id, created_at);
+
+CREATE TABLE IF NOT EXISTS promo_rewards (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL UNIQUE,
+    email_snapshot TEXT NOT NULL,
+    code_hash TEXT NOT NULL UNIQUE,
+    encrypted_code TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'issued',
+    issued_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    redeemed_at TEXT,
+    redeemed_plan_id TEXT,
+    order_id TEXT,
+    FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
 );
 """
 
@@ -333,6 +358,8 @@ def init_db(db_path: Path | None = None) -> None:
     with connect(db_path) as con:
         if con.dialect == "postgres":
             con.executescript(SCHEMA_POSTGRES)
+            con.execute("ALTER TABLE payments ADD COLUMN IF NOT EXISTS promo_reward_id TEXT")
+            con.execute("ALTER TABLE payments ADD COLUMN IF NOT EXISTS discount_paise INTEGER NOT NULL DEFAULT 0")
         else:
             con.executescript(SCHEMA_SQLITE)
             raw = con._con
@@ -349,6 +376,8 @@ def init_db(db_path: Path | None = None) -> None:
             _ensure_column_sqlite(raw, "payments", "payment_id", "TEXT DEFAULT ''")
             _ensure_column_sqlite(raw, "payments", "signature", "TEXT DEFAULT ''")
             _ensure_column_sqlite(raw, "payments", "updated_at", "TEXT NOT NULL DEFAULT ''")
+            _ensure_column_sqlite(raw, "payments", "promo_reward_id", "TEXT")
+            _ensure_column_sqlite(raw, "payments", "discount_paise", "INTEGER NOT NULL DEFAULT 0")
 
             con.executescript(POST_MIGRATION_INDEXES)
 

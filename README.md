@@ -1,6 +1,6 @@
-# Apliora — Intelligence in Action.
+# Apliora AI — Intelligence in Action.
 
-**Apliora** (`https://apliora.agenticdatalabs.in`), a product by **Agentic Data Labs** (`https://agenticdatalabs.in`), is an AI-powered career application workspace built with **FastAPI**, **React + Vite**, **Google Gemini**, **Per-User Gmail OAuth (`gmail.send`)**, **PDF Resume Matching**, and **Razorpay Test-Mode Billing**.
+**Apliora AI** (`https://apliora.agenticdatalabs.in`), a product by **Agentic Data Labs** (`https://agenticdatalabs.in`), is an AI-powered career application workspace built with **FastAPI**, **React + Vite**, **Google Gemini**, **Per-User Gmail OAuth (`gmail.send`)**, **PDF Resume Matching**, **Neon PostgreSQL + Cloudflare R2**, and **Razorpay Billing**.
 
 ## Core Workflow
 
@@ -47,12 +47,12 @@ AUTOPILOT_ENABLED=false
 
 ## Subscription Plans & Model Routing
 
-| Plan | Price | Daily Limit | Period Limit | Resumes | AI Model Tier |
-|---|---:|---:|---:|---:|---|
-| Free Starter | ₹0 | 5 | 150 / month | 1 | `GEMINI_FREE_MODEL` |
-| Sprint Pass | ₹49 / 7 days | 15 | 60 / pass | 2 | `GEMINI_PAID_MODEL` |
-| Job Seeker Pass | ₹99 / month | 30 | 400 / month | 3 | `GEMINI_PAID_MODEL` |
-| Pro Career Agent | ₹249 / month | 100 | 1,200 / month | Unlimited | `GEMINI_PAID_MODEL` |
+| Plan | Regular Price | Reward Price (5 screenshots) | Daily Limit | Period Limit | Resumes | AI Model Tier |
+|---|---:|---:|---:|---:|---:|---|
+| Free Starter | ₹0 | — | 5 | 20 / month | 1 | `GEMINI_FREE_MODEL` |
+| Sprint Pass | ₹79 / 7 days | ₹49 | 15 | 45 / 7 days | 2 | `GEMINI_PAID_MODEL` |
+| Job Seeker Pass | ₹149 / month | ₹99 | 20 | 150 / month | 3 | `GEMINI_PAID_MODEL` |
+| Pro Career Agent | ₹349 / month | ₹249 | 40 | 500 / month | Unlimited | `GEMINI_PAID_MODEL` |
 
 ## Tests
 

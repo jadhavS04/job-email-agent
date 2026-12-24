@@ -162,6 +162,8 @@ class PlanConfig:
     branding_footer: bool
     model_tier: str
     match_detail: str
+    promo_price_inr: int = 0
+    promo_amount_paise: int = 0
 
 
 PLANS: dict[str, PlanConfig] = {
@@ -208,6 +210,8 @@ PLANS: dict[str, PlanConfig] = {
         branding_footer=False,
         model_tier="paid",
         match_detail="full",
+        promo_price_inr=49,
+        promo_amount_paise=4900,
     ),
     "job_seeker": PlanConfig(
         id="job_seeker",
@@ -230,6 +234,8 @@ PLANS: dict[str, PlanConfig] = {
         branding_footer=False,
         model_tier="paid",
         match_detail="skills",
+        promo_price_inr=99,
+        promo_amount_paise=9900,
     ),
     "pro": PlanConfig(
         id="pro",
@@ -252,6 +258,8 @@ PLANS: dict[str, PlanConfig] = {
         branding_footer=False,
         model_tier="paid",
         match_detail="keyword_gap",
+        promo_price_inr=249,
+        promo_amount_paise=24900,
     ),
 }
 
@@ -279,6 +287,8 @@ def serialize_plans() -> dict[str, dict[str, Any]]:
             "branding_footer": p.branding_footer,
             "model_tier": p.model_tier,
             "match_detail": p.match_detail,
+            "promo_price_inr": p.promo_price_inr,
+            "promo_amount_paise": p.promo_amount_paise,
         }
         for pid, p in PLANS.items()
     }

@@ -1,16 +1,15 @@
-# Delivery status — Job Email Agent (v2.0.0)
+# Delivery Status — Apliora AI (v2.1.0)
 
-## What is included
-- Modular FastAPI multi-user backend (`backend/config.py`, `db.py`, `security.py`, `billing.py`, `ai_router.py`, `gmail_service.py`, `main.py`)
-- Modern React 18 + Vite SaaS frontend (`frontend/src/*`, built into `frontend/dist/`)
-- Authentication (register, login, logout, password reset) and per-user tenant isolation
-- Encrypted per-user Gmail OAuth (`gmail.send` scope), safe `test-send`, duplicate guards, and `DELIVERY_UNCERTAIN` recovery
-- PDF resume upload/parsing (`pypdf`), skill-match scoring, and editable draft/job review workflow
-- Centralized Gemini AI model router with token/cost tracking and monthly spend cap
-- Configurable subscription tiers (`free`, `sprint`, `job_seeker`, `pro`), backend quota enforcement, Razorpay Checkout UI, signature verification, and idempotent webhooks
-- Automated offline SaaS test suite (`tests/test_saas_backend.py`)
+## Production Stack
+- **Frontend (`https://apliora.agenticdatalabs.in`)**: React 18 + Vite deployed on Cloudflare Pages (`frontend/dist`)
+- **Backend (`https://apliora-api.onrender.com`)**: FastAPI deployed on Render (`render.yaml`, `/api/ready`)
+- **Database**: Neon PostgreSQL (`DATABASE_URL`) with SQLite fallback for local development
+- **Private Storage**: Cloudflare R2 S3-compatible bucket (`STORAGE_BACKEND=s3`) for user PDF resumes and job screenshots
+- **Auth, Email & Billing**: Per-user sessions, Fernet-encrypted Gmail OAuth (`gmail.send`), Pro batch review queue, account-bound 5-screenshot promo rewards, and Razorpay checkout/verify/webhook/reconcile
 
-## Before public production deployment
-- Provision PostgreSQL and private object storage (S3/GCS) instead of local SQLite/disk storage
-- Configure production HTTPS domain, `SECRET_KEY`, Google OAuth verification, and Razorpay live keys + webhook URL
-- Keep `DRY_RUN=true` and `AUTOPILOT_ENABLED=false` during development/testing
+## Remaining External Setup Before Public Launch
+1. **Cloudflare R2 verification**: Confirm `S3_BUCKET`, `S3_ENDPOINT_URL`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` in Render and verify upload/preview of a resume + screenshot.
+2. **SMTP password reset**: Configure `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM` in Render.
+3. **Google OAuth verification**: Verify `agenticdatalabs.in` in Google Search Console, publish app in Google Auth Platform, and complete `gmail.send` verification.
+4. **Razorpay live switch**: Test Test-Mode checkout + webhook, then complete KYC and switch to Live keys.
+5. **Final safety switch**: Set `DRY_RUN=false` in Render only after staging verification passes (`AUTOPILOT_ENABLED=false` remains permanently disabled).
