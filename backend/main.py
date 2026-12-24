@@ -19,7 +19,7 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Stre
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import ai_router, billing, config, db, gmail_service, security
+from . import ai_router, billing, config, db, gmail_service, security, storage
 
 
 @asynccontextmanager
@@ -377,13 +377,10 @@ async def upload_resume(
         raise HTTPException(400, str(exc)) from exc
 
     resume_id = str(uuid.uuid4())
-    user_dir = config.RESUMES_DIR / user["id"]
-    user_dir.mkdir(parents=True, exist_ok=True)
     safe_name = Path(file.filename or "resume.pdf").name
     if not safe_name.lower().endswith(".pdf"):
         safe_name = f"{safe_name}.pdf"
-    dest = user_dir / f"{resume_id}.pdf"
-    dest.write_bytes(content)
+    storage_path = storage.store_file(f"resumes/{user['id']}/{resume_id}.pdf", content, "application/pdf")
 
     now_iso = db.iso_now()
     with db.connect() as con:
@@ -391,7 +388,7 @@ async def upload_resume(
         con.execute(
             "INSERT INTO resumes(id, user_id, filename, storage_path, file_size, parsed_text, is_active, created_at) "
             "VALUES(?,?,?,?,?,?,1,?)",
-            (resume_id, user["id"], safe_name[:180], str(dest), len(content), parsed_text, now_iso),
+            (resume_id, user["id"], safe_name[:180], storage_path, len(content), parsed_text, now_iso),
         )
     return {
         "id": resume_id,
@@ -420,11 +417,12 @@ def preview_resume(resume_id: str, user: dict[str, Any] = Depends(security.get_c
         row = con.execute("SELECT filename, storage_path FROM resumes WHERE id=? AND user_id=?", (resume_id, user["id"])).fetchone()
     if not row:
         raise HTTPException(404, "Resume not found.")
-    path = Path(row["storage_path"])
-    if not path.exists():
-        raise HTTPException(404, "Resume file missing from storage.")
-    return FileResponse(
-        path=path,
+    try:
+        content = storage.read_file(row["storage_path"])
+    except FileNotFoundError as exc:
+        raise HTTPException(404, "Resume file missing from storage.") from exc
+    return Response(
+        content=content,
         media_type="application/pdf",
         headers={"Content-Disposition": f'inline; filename="{row["filename"]}"'},
     )
@@ -437,9 +435,7 @@ def delete_resume(resume_id: str, user: dict[str, Any] = Depends(security.get_cu
         if not row:
             raise HTTPException(404, "Resume not found.")
         con.execute("DELETE FROM resumes WHERE id=? AND user_id=?", (resume_id, user["id"]))
-    path = Path(row["storage_path"])
-    if path.exists():
-        path.unlink(missing_ok=True)
+    storage.delete_file(row["storage_path"])
     return {"deleted": True}
 
 
@@ -522,8 +518,6 @@ async def upload_screenshots(
     selected_tone = tone if tone in plan.allowed_tones else plan.allowed_tones[0]
 
     accepted, skipped = [], []
-    user_upload_dir = config.UPLOADS_DIR / user["id"]
-    user_upload_dir.mkdir(parents=True, exist_ok=True)
 
     for file in files:
         content = await file.read()
@@ -563,8 +557,7 @@ async def upload_screenshots(
 
         job_id = str(uuid.uuid4())
         app_id = str(uuid.uuid4())
-        dest = user_upload_dir / f"{job_id}{ext}"
-        dest.write_bytes(content)
+        image_path = storage.store_file(f"screenshots/{user['id']}/{job_id}{ext}", content, mime)
         now_iso = db.iso_now()
 
         with db.connect() as con:
@@ -573,7 +566,7 @@ async def upload_screenshots(
                 INSERT INTO jobs(id, user_id, filename, image_path, sha256, source, extraction_status, status, created_at, updated_at)
                 VALUES(?,?,?,?,?,'screenshot','QUEUED','QUEUED',?,?)
                 """,
-                (job_id, user["id"], Path(file.filename or dest.name).name[:180], str(dest), digest, now_iso, now_iso),
+                (job_id, user["id"], Path(file.filename or f"{job_id}{ext}").name[:180], image_path, digest, now_iso, now_iso),
             )
             con.execute(
                 """
@@ -688,10 +681,11 @@ def get_job_screenshot(job_id: str, user: dict[str, Any] = Depends(security.get_
         row = con.execute("SELECT image_path, filename FROM jobs WHERE id=? AND user_id=?", (job_id, user["id"])).fetchone()
     if not row:
         raise HTTPException(404, "Screenshot not found.")
-    path = Path(row["image_path"])
-    if not path.exists():
-        raise HTTPException(404, "Screenshot file missing from storage.")
-    return FileResponse(path=path)
+    try:
+        content = storage.read_file(row["image_path"])
+    except FileNotFoundError as exc:
+        raise HTTPException(404, "Screenshot file missing from storage.") from exc
+    return Response(content=content, media_type=storage.guess_content_type(row["image_path"]))
 
 
 @app.put("/api/jobs/{job_id}/details")
