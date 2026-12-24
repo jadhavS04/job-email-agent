@@ -24,6 +24,9 @@ from . import ai_router, billing, config, db, gmail_service, security, storage
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    if config.get_app_env() == "production" and config.get_db_backend() != "postgres":
+        raise RuntimeError("Production requires a PostgreSQL DATABASE_URL.")
+    storage.validate_configuration()
     db.init_db()
     yield
 
