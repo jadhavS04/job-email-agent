@@ -350,12 +350,9 @@ def test_account_bound_reward_issued_after_five_successes_and_redeemed_once(clie
     alice_id = client.get("/api/auth/me", headers=alice_h).json()["user"]["id"]
 
     # Simulate five unique completed processing pipelines; duplicate job IDs count once.
-    with db.connect() as con:
-        for idx in range(5):
-            con.execute(
-                "INSERT INTO promo_successes(job_id, user_id, created_at) VALUES(?,?,?)",
-                (f"successful-job-{idx}", alice_id, db.iso_now()),
-            )
+    for idx in range(5):
+        billing.record_successful_processing(alice_id, f"successful-job-{idx}")
+        billing.record_successful_processing(alice_id, f"successful-job-{idx}")
     reward_response = client.get("/api/billing/reward", headers=alice_h)
     assert reward_response.status_code == 200
     reward = reward_response.json()["reward"]
