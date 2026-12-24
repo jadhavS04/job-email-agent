@@ -35,8 +35,26 @@ def get_secret_key() -> str:
     return _EPHEMERAL_DEV_SECRET
 
 
+def get_database_url() -> str:
+    url = os.getenv("DATABASE_URL", "").strip()
+    if not url.startswith(("postgres://", "postgresql://")):
+        raise RuntimeError("DATABASE_URL must be a PostgreSQL connection string.")
+    if "sslmode=" not in url:
+        url += ("&" if "?" in url else "?") + "sslmode=require"
+    return url
+
+
+def get_db_backend() -> str:
+    url = os.getenv("DATABASE_URL", "").strip().lower()
+    return "postgres" if url.startswith(("postgres://", "postgresql://")) else "sqlite"
+
+
 def get_db_path() -> Path:
     db_url = os.getenv("DATABASE_URL", "").strip()
+    if db_url.startswith(("postgres://", "postgresql://")):
+        raw_path = os.getenv("DATABASE_PATH", "data/job_agent.sqlite3").strip() or "data/job_agent.sqlite3"
+        path = Path(raw_path)
+        return path if path.is_absolute() else ROOT / path
     if db_url.startswith("sqlite:///"):
         raw = db_url[len("sqlite:///"):]
         path = Path(raw)
