@@ -525,7 +525,7 @@ async def upload_screenshots(
     for file in files:
         content = await file.read()
         try:
-            ext, _ = security.validate_image_upload(file.filename, content)
+            ext, mime = security.validate_image_upload(file.filename, content)
         except ValueError as exc:
             skipped.append({"filename": file.filename, "reason": str(exc)})
             continue
