@@ -337,6 +337,61 @@ def test_razorpay_order_verify_webhook_idempotency_and_pro_features(client, monk
     assert client.get("/api/model", headers=headers).json()["plan"] == "free"
 
 
+def test_account_bound_reward_issued_after_five_successes_and_redeemed_once(client, monkeypatch):
+    alice_h = register_and_headers(client, "Alice", "reward-alice@example.com")
+    bob_h = register_and_headers(client, "Bob", "reward-bob@example.com")
+    alice_id = client.get("/api/auth/me", headers=alice_h).json()["user"]["id"]
+
+    # Simulate five unique completed processing pipelines; duplicate job IDs count once.
+    with db.connect() as con:
+        for idx in range(5):
+            con.execute(
+                "INSERT INTO promo_successes(job_id, user_id, created_at) VALUES(?,?,?)",
+                (f"successful-job-{idx}", alice_id, db.iso_now()),
+            )
+    reward_response = client.get("/api/billing/reward", headers=alice_h)
+    assert reward_response.status_code == 200
+    reward = reward_response.json()["reward"]
+    assert reward["status"] == "issued"
+    code = reward["code"]
+    assert reward_response.json()["successful_screenshots"] == 5
+
+    # A different account cannot use the code.
+    class FakeOrderAPI:
+        def create(self, payload):
+            return {"id": "order_reward_1", "amount": payload["amount"], "currency": payload["currency"]}
+
+    class FakeRzpClient:
+        def __init__(self, auth):
+            self.order = FakeOrderAPI()
+
+    import razorpay
+    monkeypatch.setattr(razorpay, "Client", FakeRzpClient)
+
+    wrong_account = client.post("/api/billing/razorpay/order", headers=bob_h, json={"plan": "pro", "promo_code": code})
+    assert wrong_account.status_code == 400
+
+    order = client.post("/api/billing/razorpay/order", headers=alice_h, json={"plan": "pro", "promo_code": code})
+    assert order.status_code == 200
+    assert order.json()["amount_paise"] == 24900
+    assert order.json()["discount_paise"] == 10000
+
+    # The code is reserved by this order and cannot create a second discounted order.
+    reuse = client.post("/api/billing/razorpay/order", headers=alice_h, json={"plan": "pro", "promo_code": code})
+    assert reuse.status_code == 400
+
+    payment_id = "pay_reward_1"
+    signature = hmac.new(b"rzp_secret_123", f"order_reward_1|{payment_id}".encode(), hashlib.sha256).hexdigest()
+    verified = client.post(
+        "/api/billing/razorpay/verify",
+        headers=alice_h,
+        json={"razorpay_order_id": "order_reward_1", "razorpay_payment_id": payment_id, "razorpay_signature": signature},
+    )
+    assert verified.status_code == 200
+    assert verified.json()["plan"] == "pro"
+    assert client.get("/api/billing/reward", headers=alice_h).json()["reward"]["status"] == "redeemed"
+
+
 def test_quotas_uncertain_delivery_and_analytics(client, monkeypatch):
     headers = register_and_headers(client, "Dev", "dev@example.com")
     client.put("/api/profile", headers=headers, json={"profile": "Python, SQL, Docker"})
