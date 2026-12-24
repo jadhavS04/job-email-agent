@@ -151,7 +151,8 @@ export const api = {
 
   // Billing
   billingHistory: () => call("/billing/history"),
-  createOrder: (plan) => call("/billing/razorpay/order", jsonOpts("POST", { plan })),
+  billingReward: () => call("/billing/reward"),
+  createOrder: (plan, promo_code = "") => call("/billing/razorpay/order", jsonOpts("POST", { plan, promo_code })),
   verifyPayment: (payload) => call("/billing/razorpay/verify", jsonOpts("POST", payload)),
   reconcileBilling: () => call("/billing/reconcile", { method: "POST" }),
   cancelSubscription: () => call("/billing/cancel", { method: "POST" }),

@@ -850,13 +850,29 @@ export function IntegrationsView({ gmail, modelInfo, health, usage, prefs, onUpd
 
 export function BillingView({ plans, usage, history, onRefresh, notify }) {
   const [busyPlan, setBusyPlan] = useState("");
+  const [rewardData, setRewardData] = useState(null);
+  const [promoCode, setPromoCode] = useState("");
   const catalog = plans?.plans ? Object.values(plans.plans) : [];
   const activePlan = usage?.plan || "free";
+
+  useEffect(() => {
+    api
+      .billingReward()
+      .then((data) => {
+        setRewardData(data);
+        if (data.reward?.status === "issued" && data.reward.code) {
+          setPromoCode((prev) => prev || data.reward.code);
+        } else if (data.reward?.status && data.reward.status !== "issued") {
+          setPromoCode("");
+        }
+      })
+      .catch(() => {});
+  }, [usage?.plan, history?.payments?.length]);
 
   const startCheckout = async (planId) => {
     setBusyPlan(planId);
     try {
-      const orderData = await api.createOrder(planId);
+      const orderData = await api.createOrder(planId, promoCode);
       const loaded = await loadRazorpayScript();
       if (!loaded || !window.Razorpay) {
         notify(`Order ${orderData.order.id} created, but Razorpay Checkout JS could not load.`, "error");
@@ -867,7 +883,7 @@ export function BillingView({ plans, usage, history, onRefresh, notify }) {
         amount: orderData.order.amount,
         currency: orderData.order.currency,
         name: "Apliora AI",
-        description: `Upgrade to ${planId} plan`,
+        description: `Upgrade to ${planId} plan${orderData.promo_applied ? " with reward discount" : ""}`,
         order_id: orderData.order.id,
         handler: async (response) => {
           try {
@@ -934,9 +950,67 @@ export function BillingView({ plans, usage, history, onRefresh, notify }) {
         </div>
       </div>
 
+      <section className="glass-card">
+        <div className="card-head">
+          <div>
+            <h3 style={{ margin: 0 }}>Screenshot Unlock Reward</h3>
+            <p className="muted" style={{ margin: "4px 0 0" }}>
+              {rewardData
+                ? `${Math.min(rewardData.successful_screenshots, 5)} / ${rewardData.required} completed job screenshot analyses${
+                    rewardData.remaining > 0 ? ` · ${rewardData.remaining} more to unlock a 7-day discount code` : " · Reward unlocked!"
+                  }`
+                : "Loading reward progress..."}
+            </p>
+          </div>
+          {rewardData?.reward?.status && (
+            <span className={`pill ${rewardData.reward.status === "issued" ? "ok" : "info"}`}>
+              {rewardData.reward.status}
+            </span>
+          )}
+        </div>
+
+        {rewardData?.reward?.status === "issued" && (
+          <div className="alert success" style={{ marginTop: 12 }}>
+            <strong>Your personal 7-day reward code</strong>
+            <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", marginTop: 8 }}>
+              <code>{rewardData.reward.code}</code>
+              <button
+                type="button"
+                className="btn sm secondary"
+                onClick={() => {
+                  navigator.clipboard?.writeText(rewardData.reward.code);
+                  notify("Reward code copied.", "success");
+                }}
+              >
+                Copy Code
+              </button>
+              <span className="muted">Expires {new Date(rewardData.reward.expires_at).toLocaleString()}</span>
+            </div>
+            <p className="muted" style={{ margin: "6px 0 0" }}>One-time use, bound to your account.</p>
+          </div>
+        )}
+        {rewardData?.reward?.status === "redeemed" && (
+          <p className="muted" style={{ marginTop: 10 }}>Your account reward code has been redeemed.</p>
+        )}
+        {rewardData?.reward?.status === "expired" && (
+          <p className="muted" style={{ marginTop: 10 }}>Your 7-day reward code has expired.</p>
+        )}
+
+        <div className="field" style={{ marginTop: 12, marginBottom: 0 }}>
+          <label>Apply reward code (optional)</label>
+          <input
+            value={promoCode}
+            onChange={(e) => setPromoCode(e.target.value.toUpperCase())}
+            placeholder="JEA-XXXXXXXXXXXX"
+          />
+          <span className="muted">Eligible reward pricing: Sprint ₹49 · Job Seeker ₹99 · Pro ₹249.</span>
+        </div>
+      </section>
+
       <div className="pricing-grid">
         {catalog.map((p) => {
           const isCurrent = p.id === activePlan;
+          const hasPromo = Boolean(promoCode.trim()) && rewardData?.reward?.status === "issued" && p.promo_price_inr > 0;
           return (
             <div key={p.id} className={`glass-card plan-card ${isCurrent ? "featured" : ""}`}>
               <div className="plan-top">
@@ -950,6 +1024,7 @@ export function BillingView({ plans, usage, history, onRefresh, notify }) {
                 <li>✓ {p.resume_limit ?? "Unlimited"} PDF resume(s)</li>
                 <li>✓ Tones: {p.allowed_tones.join(", ")}</li>
                 <li>✓ {p.model_tier === "paid" ? "Priority AI matching & drafting" : "Standard AI matching"}</li>
+                {p.promo_price_inr > 0 && <li>✓ Reward price with code: ₹{p.promo_price_inr}</li>}
                 <li>{p.id === "pro" ? "✓ Batch approve & send queue" : "— Individual send approval"}</li>
                 <li>{p.csv_export ? "✓ CSV export included" : "— No CSV export"}</li>
               </ul>
@@ -961,7 +1036,13 @@ export function BillingView({ plans, usage, history, onRefresh, notify }) {
                   disabled={busyPlan === p.id || isCurrent}
                   onClick={() => startCheckout(p.id)}
                 >
-                  {isCurrent ? "Active Plan" : busyPlan === p.id ? "Starting Checkout..." : `Upgrade (${p.billing_label})`}
+                  {isCurrent
+                    ? "Active Plan"
+                    : busyPlan === p.id
+                    ? "Starting Checkout..."
+                    : hasPromo
+                    ? `Upgrade (₹${p.promo_price_inr} with code)`
+                    : `Upgrade (${p.billing_label})`}
                 </button>
               )}
             </div>

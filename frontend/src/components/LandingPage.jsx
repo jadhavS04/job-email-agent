@@ -45,10 +45,10 @@ const SAMPLE_JOBS = [
 ];
 
 const FALLBACK_PLANS = [
-  { id: "free", name: "Free Starter", billing_label: "Free", daily_ai_limit: 5, monthly_ai_limit: 20, daily: 5, monthly: 20, resume_limit: 1, allowed_tones: ["formal"], model_tier: "free", csv_export: false },
-  { id: "sprint", name: "Sprint Pass", billing_label: "₹79 / 7 days", duration_days: 7, daily_ai_limit: 15, monthly_ai_limit: 45, daily: 15, monthly: 45, resume_limit: 2, allowed_tones: ["formal", "startup", "direct"], model_tier: "paid", csv_export: false },
-  { id: "job_seeker", name: "Job Seeker Pass", billing_label: "₹149 / month", duration_days: 30, daily_ai_limit: 20, monthly_ai_limit: 150, daily: 20, monthly: 150, resume_limit: 3, allowed_tones: ["formal", "startup", "direct"], model_tier: "paid", csv_export: false },
-  { id: "pro", name: "Pro Career Agent", billing_label: "₹349 / month", duration_days: 30, daily_ai_limit: 40, monthly_ai_limit: 500, daily: 40, monthly: 500, resume_limit: null, allowed_tones: ["formal", "startup", "direct", "custom"], model_tier: "paid", csv_export: true },
+  { id: "free", name: "Free Starter", billing_label: "Free", daily_ai_limit: 5, monthly_ai_limit: 20, daily: 5, monthly: 20, resume_limit: 1, allowed_tones: ["formal"], model_tier: "free", csv_export: false, promo_price_inr: 0 },
+  { id: "sprint", name: "Sprint Pass", billing_label: "₹79 / 7 days", duration_days: 7, daily_ai_limit: 15, monthly_ai_limit: 45, daily: 15, monthly: 45, resume_limit: 2, allowed_tones: ["formal", "startup", "direct"], model_tier: "paid", csv_export: false, promo_price_inr: 49 },
+  { id: "job_seeker", name: "Job Seeker Pass", billing_label: "₹149 / month", duration_days: 30, daily_ai_limit: 20, monthly_ai_limit: 150, daily: 20, monthly: 150, resume_limit: 3, allowed_tones: ["formal", "startup", "direct"], model_tier: "paid", csv_export: false, promo_price_inr: 99 },
+  { id: "pro", name: "Pro Career Agent", billing_label: "₹349 / month", duration_days: 30, daily_ai_limit: 40, monthly_ai_limit: 500, daily: 40, monthly: 500, resume_limit: null, allowed_tones: ["formal", "startup", "direct", "custom"], model_tier: "paid", csv_export: true, promo_price_inr: 249 },
 ];
 
 const FAQS = [
@@ -296,6 +296,7 @@ export default function LandingPage({ plans, onOpenAuth }) {
                   <li>✓ {p.resume_limit ?? "Unlimited"} PDF resume(s)</li>
                   <li>✓ Tones: {(p.allowed_tones || ["formal"]).join(", ")}</li>
                   <li>✓ {p.model_tier === "paid" ? "Priority AI matching & drafting" : "Standard AI matching"}</li>
+                  {p.promo_price_inr > 0 && <li>✓ Reward code unlock: ₹{p.promo_price_inr} (after 5 analyses)</li>}
                   <li>{p.id === "pro" ? "✓ Batch approve & send queue" : p.csv_export ? "✓ CSV application export" : "— Individual send approval"}</li>
                   {p.csv_export && <li>✓ CSV application history export</li>}
                 </ul>
