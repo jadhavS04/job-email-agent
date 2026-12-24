@@ -63,3 +63,33 @@ After five successfully completed screenshot-analysis pipelines, each account re
 ```powershell
 .\.venv\Scripts\python.exe -m pytest -v
 ```
+
+
+## Production deployment — Supabase
+
+The app supports local SQLite/disk for development and Supabase PostgreSQL + private Supabase Storage for production.
+
+1. Create a Supabase project and a **private** Storage bucket named `job-email-private`. Do not make it public.
+2. In **Project Settings → Database**, copy the PostgreSQL connection string. Use the Session pooler for a long-running API server and retain TLS (`sslmode=require`).
+3. In **Project Settings → API**, copy the project URL and service-role key. The service-role key is backend-only: never expose it to React, commit it, or share it in chat.
+4. Configure the host with `DATABASE_URL`, `STORAGE_BACKEND=supabase`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_STORAGE_BUCKET=job-email-private`, and a stable `SECRET_KEY`.
+5. Prepare the hosting service and configure all environment secrets, but keep the production service stopped or behind maintenance mode until data migration is complete.
+6. Stop writes to the local app and back up `data/job_agent.sqlite3`, `data/resumes/`, and `uploads/`.
+7. Run the migration utility as a one-off job in an environment that can access the local backup and Supabase: `python -m scripts.migrate_to_supabase`.
+8. Start the production API only after migration completes. Startup creates/updates the app schema; authenticated API routes check the owning account before streaming files from the private bucket.
+9. Validate accounts, jobs, applications, payment history, resume previews, screenshot previews, and cross-account access. Keep the local backup until validation is complete.
+
+### Migration and operations
+
+- The migration utility preserves user IDs and relational records. Existing PDFs and screenshots are uploaded to private object storage and database paths become `supabase://bucket/key` references.
+- Pause uploads/processing during final migration. The migration is restartable for database rows (duplicate primary keys are skipped), but resolve failed file uploads before cutover.
+- Keep the SQLite database and original folders as rollback backups.
+- The service-role key bypasses Storage RLS; store it only in backend environment secrets. Never expose it through a `VITE_` variable.
+- Enable automated database backups/PITR where available and periodically test a restore.
+- Keep `SECRET_KEY` stable; changing it can make stored Gmail OAuth credentials undecryptable.
+- Configure `APP_ENV=production`, HTTPS, OAuth redirect URI, Razorpay webhook URL, and existing Gemini/Gmail/Razorpay secrets in the hosting provider.
+- Local Docker volumes are for development, not managed production storage.
+
+### Production smoke test
+
+Check `/api/health`, register a test account, upload a test PDF and screenshot, verify both previews, confirm a second account receives 404 for those files, and run the automated test suite before public launch.
