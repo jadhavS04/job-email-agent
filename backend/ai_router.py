@@ -207,7 +207,7 @@ def compute_skill_match(required_skills: list[str], description: str, candidate_
     return max(0, min(100, score)), matched[:20], missing[:20]
 
 
-def analyze_image(user_id: str, job_id: str, plan_id: str, image_path: Path) -> dict[str, Any]:
+def analyze_image(user_id: str, job_id: str, plan_id: str, image_path: Path | str) -> dict[str, Any]:
     from google.genai import types
 
     mime = IMAGE_TYPES.get(image_path.suffix.lower())
@@ -351,7 +351,7 @@ def process_job_pipeline(job_id: str, user_id: str, resume_id: str | None = None
         if not candidate_context.strip():
             raise RuntimeError("Upload a PDF resume or complete your Candidate Profile before processing screenshots.")
 
-        details = analyze_image(user_id, job_id, plan.id, Path(job_row["image_path"]))
+        details = analyze_image(user_id, job_id, plan.id, job_row["image_path"])
         email = extract_recruiter_email(details)
         raw_skills = details.get("required_skills", [])
         req_skills = [str(s).strip()[:80] for s in raw_skills if str(s).strip()][:25] if isinstance(raw_skills, list) else []
