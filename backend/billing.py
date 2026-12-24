@@ -298,8 +298,21 @@ def _get_valid_reward(user_id: str, code: str) -> dict[str, Any]:
         ).fetchone()
     if not row:
         raise HTTPException(400, "This reward code is not valid for your account.")
-    if row["status"] != "issued" or row["order_id"]:
-        raise HTTPException(400, "This reward code is already reserved for checkout, used, or expired.")
+    if row["status"] != "issued":
+        raise HTTPException(400, "This reward code has already been used or expired.")
+    if row["order_id"]:
+        with db.connect() as con:
+            payment = con.execute("SELECT status, created_at FROM payments WHERE id=?", (row["order_id"],)).fetchone()
+        stale = False
+        if row["order_id"] != "PENDING" and payment and payment["status"] in {"CREATED", "FAILED"}:
+            created = _parse_iso(payment["created_at"])
+            stale = payment["status"] == "FAILED" or bool(created and created <= db.utcnow() - timedelta(minutes=30))
+        if stale:
+            with db.connect() as con:
+                con.execute("UPDATE promo_rewards SET order_id=NULL WHERE id=? AND status='issued'", (row["id"],))
+            row["order_id"] = None
+        else:
+            raise HTTPException(400, "This reward code is already reserved for checkout, used, or expired.")
     if _parse_iso(row["expires_at"]) <= db.utcnow():
         with db.connect() as con:
             con.execute("UPDATE promo_rewards SET status='expired' WHERE id=? AND status='issued'", (row["id"],))
@@ -460,6 +473,10 @@ def process_razorpay_webhook(raw_body: bytes, signature: str, header_event_id: s
             con.execute(
                 "UPDATE payments SET status='FAILED', payment_id=?, updated_at=? WHERE id=? AND status='CREATED'",
                 (payment_id, db.iso_now(), order_id),
+            )
+            con.execute(
+                "UPDATE promo_rewards SET order_id=NULL WHERE order_id=? AND status='issued'",
+                (order_id,),
             )
 
     with db.connect() as con:
