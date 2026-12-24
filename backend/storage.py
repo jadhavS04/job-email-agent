@@ -31,8 +31,15 @@ def store_file(relative_key: str, content: bytes, content_type: str) -> str:
         return f"supabase://{bucket_name()}/{key}"
     if backend() != "local":
         raise RuntimeError("STORAGE_BACKEND must be local or supabase.")
-    target = (config.ROOT / key).resolve()
-    if config.ROOT.resolve() not in target.parents:
+    parts = Path(key).parts
+    if parts and parts[0] == "resumes":
+        target = config.RESUMES_DIR.joinpath(*parts[1:]).resolve()
+    elif parts and parts[0] == "screenshots":
+        target = config.UPLOADS_DIR.joinpath(*parts[1:]).resolve()
+    else:
+        target = (config.ROOT / key).resolve()
+    allowed_roots = (config.RESUMES_DIR.resolve(), config.UPLOADS_DIR.resolve(), config.ROOT.resolve())
+    if not any(root == target or root in target.parents for root in allowed_roots):
         raise ValueError("Invalid local storage path.")
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_bytes(content)
