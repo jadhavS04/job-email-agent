@@ -16,7 +16,12 @@ class PostgresConnection:
         self.raw = raw
 
     def execute(self, query: str, params=()):
-        return self.raw.execute(query.replace("?", "%s"), params or ())
+        ignore_conflict = "INSERT OR IGNORE INTO" in query.upper()
+        query = query.replace("INSERT OR IGNORE INTO", "INSERT INTO").replace("insert or ignore into", "INSERT INTO")
+        query = query.replace("?", "%s")
+        if ignore_conflict:
+            query = query.rstrip().rstrip(";") + " ON CONFLICT DO NOTHING"
+        return self.raw.execute(query, params or ())
 
     def executescript(self, script: str):
         for statement in script.split(";"):
