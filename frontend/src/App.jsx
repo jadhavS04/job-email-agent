@@ -1378,13 +1378,21 @@ function AnalyticsView({ analytics, usage }) {
 
 function BillingView({ plans, usage, history, onRefresh, notify }) {
   const [busyPlan, setBusyPlan] = useState("");
+  const [rewardData, setRewardData] = useState(null);
+  const [promoCode, setPromoCode] = useState("");
+  useEffect(() => {
+    api.billingReward().then((data) => {
+      setRewardData(data);
+      if (data.reward?.status === "issued" && data.reward.code) setPromoCode(data.reward.code);
+    }).catch(() => {});
+  }, []);
   const catalog = plans?.plans ? Object.values(plans.plans) : [];
   const activePlan = usage?.plan || "free";
 
   const startCheckout = async (planId) => {
     setBusyPlan(planId);
     try {
-      const orderData = await api.createOrder(planId);
+      const orderData = await api.createOrder(planId, promoCode);
       const loaded = await loadRazorpayScript();
       if (!loaded || !window.Razorpay) {
         notify(`Order ${orderData.order.id} created, but Razorpay Checkout JS could not load.`, "error");
@@ -1395,7 +1403,7 @@ function BillingView({ plans, usage, history, onRefresh, notify }) {
         amount: orderData.order.amount,
         currency: orderData.order.currency,
         name: "Job Email Agent",
-        description: `Upgrade to ${planId} plan`,
+        description: `Upgrade to ${planId} plan${orderData.promo_applied ? " with reward discount" : ""}`,
         order_id: orderData.order.id,
         handler: async (response) => {
           try {
@@ -1441,6 +1449,34 @@ function BillingView({ plans, usage, history, onRefresh, notify }) {
         </div>
       </div>
 
+      <section className="card">
+        <h3>Your screenshot reward</h3>
+        <p className="muted">
+          {rewardData ? `${rewardData.successful_screenshots} / 5 successful screenshot analyses completed. ${rewardData.remaining > 0 ? `${rewardData.remaining} more to unlock your reward.` : ""}` : "Loading reward progress..."}
+        </p>
+        {rewardData?.reward?.status === "issued" && (
+          <div className="banner success">
+            <strong>Your personal reward code</strong>
+            <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", marginTop: 8 }}>
+              <code>{rewardData.reward.code}</code>
+              <button className="btn sm" onClick={() => {
+                navigator.clipboard?.writeText(rewardData.reward.code);
+                notify("Reward code copied.", "success");
+              }}>Copy code</button>
+              <span className="muted">Expires {new Date(rewardData.reward.expires_at).toLocaleString()}</span>
+            </div>
+            <p className="muted">One-time use, tied to this account. Do not share it.</p>
+          </div>
+        )}
+        {rewardData?.reward?.status === "redeemed" && <p className="muted">Your reward has already been redeemed.</p>}
+        {rewardData?.reward?.status === "expired" && <p className="muted">Your reward code has expired.</p>}
+        <div className="field" style={{ marginTop: 12 }}>
+          <label>Reward code (optional)</label>
+          <input value={promoCode} onChange={(e) => setPromoCode(e.target.value.toUpperCase())} placeholder="JEA-XXXXXXXXXXXX" />
+          <span className="muted">Reward pricing: Sprint ₹49 · Job Seeker ₹99 · Pro ₹249.</span>
+        </div>
+      </section>
+
       <div className="pricing-grid">
         {catalog.map((p) => {
           const isCurrent = p.id === activePlan;
@@ -1450,13 +1486,16 @@ function BillingView({ plans, usage, history, onRefresh, notify }) {
                 <strong>{p.name}</strong>
                 {isCurrent && <span className="pill ok">Current</span>}
               </div>
-              <div className="plan-price">{p.billing_label}</div>
+              <div className="plan-price">
+                {p.promo_price_inr ? <><span style={{ textDecoration: "line-through", color: "#64748b", fontSize: 15 }}>₹{p.price_inr}</span> ₹{p.price_inr}</> : p.billing_label}
+              </div>
               <ul className="plan-features">
                 <li>✓ {p.daily} emails / day</li>
                 <li>✓ {p.monthly} emails / {p.duration_days === 7 ? "pass" : "month"}</li>
                 <li>✓ {p.resume_limit ?? "Unlimited"} PDF resume(s)</li>
                 <li>✓ Tones: {p.allowed_tones.join(", ")}</li>
                 <li>✓ Model tier: {p.model_tier}</li>
+                {p.promo_price_inr > 0 && <li>Reward price after eligible code: ₹{p.promo_price_inr}</li>}
                 <li>{p.csv_export ? "✓ CSV export included" : "— No CSV export"}</li>
               </ul>
               {p.id !== "free" && (
