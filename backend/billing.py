@@ -298,8 +298,8 @@ def _get_valid_reward(user_id: str, code: str) -> dict[str, Any]:
         ).fetchone()
     if not row:
         raise HTTPException(400, "This reward code is not valid for your account.")
-    if row["status"] != "issued":
-        raise HTTPException(400, "This reward code has already been used or expired.")
+    if row["status"] != "issued" or row["order_id"]:
+        raise HTTPException(400, "This reward code is already reserved for checkout, used, or expired.")
     if _parse_iso(row["expires_at"]) <= db.utcnow():
         with db.connect() as con:
             con.execute("UPDATE promo_rewards SET status='expired' WHERE id=? AND status='issued'", (row["id"],))
@@ -323,14 +323,31 @@ def create_razorpay_order(user_id: str, plan_id: str, promo_code: str = "") -> d
     import razorpay
 
     client = razorpay.Client(auth=(key_id, key_secret))
-    order = client.order.create(
-        {
-            "amount": amount_paise,
-            "currency": "INR",
-            "receipt": f"jea-{uuid.uuid4().hex[:12]}",
-            "notes": {"plan": plan_id, "user_id": user_id, "promo_reward_id": reward["id"] if reward else ""},
-        }
-    )
+    if reward:
+        with db.connect() as con:
+            reserved = con.execute(
+                "UPDATE promo_rewards SET order_id='PENDING' WHERE id=? AND user_id=? AND status='issued' AND order_id IS NULL",
+                (reward["id"], user_id),
+            )
+            if reserved.rowcount != 1:
+                raise HTTPException(409, "This reward code is already being used for another checkout.")
+    try:
+        order = client.order.create(
+            {
+                "amount": amount_paise,
+                "currency": "INR",
+                "receipt": f"jea-{uuid.uuid4().hex[:12]}",
+                "notes": {"plan": plan_id, "user_id": user_id, "promo_reward_id": reward["id"] if reward else ""},
+            }
+        )
+    except Exception:
+        if reward:
+            with db.connect() as con:
+                con.execute("UPDATE promo_rewards SET order_id=NULL WHERE id=? AND order_id='PENDING'", (reward["id"],))
+        raise
+    if reward:
+        with db.connect() as con:
+            con.execute("UPDATE promo_rewards SET order_id=? WHERE id=? AND order_id='PENDING'", (order["id"], reward["id"]))
     now_iso = db.iso_now()
     with db.connect() as con:
         con.execute(
@@ -368,7 +385,7 @@ def verify_razorpay_payment(user_id: str, order_id: str, payment_id: str, signat
         reward_id = row["promo_reward_id"] if "promo_reward_id" in row.keys() else None
         if reward_id:
             reward = con.execute("SELECT * FROM promo_rewards WHERE id=? AND user_id=?", (reward_id, user_id)).fetchone()
-            if not reward or reward["status"] != "issued" or _parse_iso(reward["expires_at"]) <= db.utcnow():
+            if not reward or reward["status"] != "issued" or reward["order_id"] != order_id:
                 raise HTTPException(400, "Reward is no longer valid. Create a new order without the reward code.")
         con.execute(
             "UPDATE payments SET status='PAID', payment_id=?, signature=?, updated_at=? WHERE id=?",
