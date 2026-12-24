@@ -1486,9 +1486,7 @@ function BillingView({ plans, usage, history, onRefresh, notify }) {
                 <strong>{p.name}</strong>
                 {isCurrent && <span className="pill ok">Current</span>}
               </div>
-              <div className="plan-price">
-                {p.promo_price_inr ? <><span style={{ textDecoration: "line-through", color: "#64748b", fontSize: 15 }}>₹{p.price_inr}</span> ₹{p.price_inr}</> : p.billing_label}
-              </div>
+              <div className="plan-price">{p.billing_label}</div>
               <ul className="plan-features">
                 <li>✓ {p.daily} emails / day</li>
                 <li>✓ {p.monthly} emails / {p.duration_days === 7 ? "pass" : "month"}</li>
