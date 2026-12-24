@@ -211,6 +211,29 @@ CREATE TABLE IF NOT EXISTS usage_events (
     event_type TEXT NOT NULL,
     created_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS promo_successes (
+    job_id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_promo_successes_user ON promo_successes(user_id, created_at);
+
+CREATE TABLE IF NOT EXISTS promo_rewards (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL UNIQUE,
+    email_snapshot TEXT NOT NULL,
+    code_hash TEXT NOT NULL UNIQUE,
+    encrypted_code TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'issued',
+    issued_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    redeemed_at TEXT,
+    redeemed_plan_id TEXT,
+    order_id TEXT,
+    FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
+);
 """
 
 
@@ -264,6 +287,8 @@ def init_db(db_path: Path | None = None) -> None:
         _ensure_column(con, "payments", "payment_id", "TEXT DEFAULT ''")
         _ensure_column(con, "payments", "signature", "TEXT DEFAULT ''")
         _ensure_column(con, "payments", "updated_at", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(con, "payments", "promo_reward_id", "TEXT")
+        _ensure_column(con, "payments", "discount_paise", "INTEGER NOT NULL DEFAULT 0")
 
         con.execute(
             "UPDATE applications SET status='DELIVERY_UNCERTAIN', "

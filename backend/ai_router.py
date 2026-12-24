@@ -458,6 +458,8 @@ def process_job_pipeline(job_id: str, user_id: str, resume_id: str | None = None
                     user_id,
                 ),
             )
+        # One completed pipeline counts once, including a successful extraction that needs manual review.
+        billing.record_successful_processing(user_id, job_id)
     except Exception as exc:
         now_iso = db.iso_now()
         msg = str(exc)[:800]

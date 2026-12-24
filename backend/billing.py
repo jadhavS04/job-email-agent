@@ -5,13 +5,14 @@ import hashlib
 import hmac
 import json
 import os
+import secrets
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from fastapi import HTTPException
 
-from . import config, db
+from . import config, db, security
 
 
 def _parse_iso(value: str | None) -> datetime | None:
@@ -228,7 +229,98 @@ def cancel_subscription(user_id: str) -> dict[str, Any]:
     return {"cancelled": True, "plan": "free"}
 
 
-def create_razorpay_order(user_id: str, plan_id: str) -> dict[str, Any]:
+def record_successful_processing(user_id: str, job_id: str) -> None:
+    """Count each completed screenshot pipeline once and issue one 7-day account-bound reward."""
+    now = db.utcnow()
+    with db.connect() as con:
+        con.execute(
+            "INSERT OR IGNORE INTO promo_successes(job_id, user_id, created_at) VALUES(?,?,?)",
+            (job_id, user_id, now.isoformat()),
+        )
+        count = con.execute(
+            "SELECT COUNT(*) AS n FROM promo_successes WHERE user_id=?",
+            (user_id,),
+        ).fetchone()["n"]
+        existing = con.execute("SELECT id FROM promo_rewards WHERE user_id=?", (user_id,)).fetchone()
+        if int(count) < 5 or existing:
+            return
+        user = con.execute("SELECT email FROM users WHERE id=?", (user_id,)).fetchone()
+        if not user:
+            return
+        code = "JEA-" + secrets.token_urlsafe(9).replace("-", "").replace("_", "").upper()[:12]
+        reward_id = str(uuid.uuid4())
+        issued = now.isoformat()
+        expires = (now + timedelta(days=7)).isoformat()
+        con.execute(
+            """
+            INSERT INTO promo_rewards(
+                id,user_id,email_snapshot,code_hash,encrypted_code,status,issued_at,expires_at
+            ) VALUES(?,?,?,?,?,'issued',?,?)
+            """,
+            (
+                reward_id, user_id, user["email"], security.hash_token(code),
+                security.encrypt_secret(code), issued, expires,
+            ),
+        )
+
+
+def get_promo_reward(user_id: str) -> dict[str, Any]:
+    with db.connect() as con:
+        count = con.execute("SELECT COUNT(*) AS n FROM promo_successes WHERE user_id=?", (user_id,)).fetchone()["n"]
+        row = con.execute("SELECT * FROM promo_rewards WHERE user_id=?", (user_id,)).fetchone()
+    reward = None
+    if row:
+        expired = row["status"] == "issued" and _parse_iso(row["expires_at"]) <= db.utcnow()
+        if expired:
+            with db.connect() as con:
+                con.execute("UPDATE promo_rewards SET status='expired' WHERE id=? AND status='issued'", (row["id"],))
+            status = "expired"
+        else:
+            status = row["status"]
+        reward = {
+            "code": security.decrypt_secret(row["encrypted_code"]) if status == "issued" else None,
+            "status": status,
+            "issued_at": row["issued_at"],
+            "expires_at": row["expires_at"],
+            "redeemed_plan_id": row["redeemed_plan_id"],
+        }
+    return {"successful_screenshots": int(count), "required": 5, "remaining": max(0, 5-int(count)), "reward": reward}
+
+
+def _get_valid_reward(user_id: str, code: str) -> dict[str, Any]:
+    normalized = (code or "").strip().upper()
+    if not normalized:
+        raise HTTPException(400, "Enter your reward code or leave it blank.")
+    with db.connect() as con:
+        row = con.execute(
+            "SELECT * FROM promo_rewards WHERE user_id=? AND code_hash=?",
+            (user_id, security.hash_token(normalized)),
+        ).fetchone()
+    if not row:
+        raise HTTPException(400, "This reward code is not valid for your account.")
+    if row["status"] != "issued":
+        raise HTTPException(400, "This reward code has already been used or expired.")
+    if row["order_id"]:
+        with db.connect() as con:
+            payment = con.execute("SELECT status, created_at FROM payments WHERE id=?", (row["order_id"],)).fetchone()
+        stale = False
+        if row["order_id"] != "PENDING" and payment and payment["status"] in {"CREATED", "FAILED"}:
+            created = _parse_iso(payment["created_at"])
+            stale = payment["status"] == "FAILED" or bool(created and created <= db.utcnow() - timedelta(minutes=30))
+        if stale:
+            with db.connect() as con:
+                con.execute("UPDATE promo_rewards SET order_id=NULL WHERE id=? AND status='issued'", (row["id"],))
+            row["order_id"] = None
+        else:
+            raise HTTPException(400, "This reward code is already reserved for checkout, used, or expired.")
+    if _parse_iso(row["expires_at"]) <= db.utcnow():
+        with db.connect() as con:
+            con.execute("UPDATE promo_rewards SET status='expired' WHERE id=? AND status='issued'", (row["id"],))
+        raise HTTPException(400, "This reward code has expired.")
+    return dict(row)
+
+
+def create_razorpay_order(user_id: str, plan_id: str, promo_code: str = "") -> dict[str, Any]:
     if plan_id not in {"sprint", "job_seeker", "pro"}:
         raise HTTPException(400, "Unknown paid plan.")
     key_id = os.getenv("RAZORPAY_KEY_ID", "").strip()
@@ -237,27 +329,51 @@ def create_razorpay_order(user_id: str, plan_id: str) -> dict[str, Any]:
         raise HTTPException(503, "Razorpay test keys are not configured in .env.")
 
     plan = config.PLANS[plan_id]
+    reward = _get_valid_reward(user_id, promo_code) if promo_code.strip() else None
+    amount_paise = plan.promo_amount_paise if reward else plan.amount_paise
+    if reward and not plan.promo_amount_paise:
+        raise HTTPException(400, "This plan is not eligible for reward pricing.")
     import razorpay
 
     client = razorpay.Client(auth=(key_id, key_secret))
-    order = client.order.create(
-        {
-            "amount": plan.amount_paise,
-            "currency": "INR",
-            "receipt": f"jea-{uuid.uuid4().hex[:12]}",
-            "notes": {"plan": plan_id, "user_id": user_id},
-        }
-    )
+    if reward:
+        with db.connect() as con:
+            reserved = con.execute(
+                "UPDATE promo_rewards SET order_id='PENDING' WHERE id=? AND user_id=? AND status='issued' AND order_id IS NULL",
+                (reward["id"], user_id),
+            )
+            if reserved.rowcount != 1:
+                raise HTTPException(409, "This reward code is already being used for another checkout.")
+    try:
+        order = client.order.create(
+            {
+                "amount": amount_paise,
+                "currency": "INR",
+                "receipt": f"jea-{uuid.uuid4().hex[:12]}",
+                "notes": {"plan": plan_id, "user_id": user_id, "promo_reward_id": reward["id"] if reward else ""},
+            }
+        )
+    except Exception:
+        if reward:
+            with db.connect() as con:
+                con.execute("UPDATE promo_rewards SET order_id=NULL WHERE id=? AND order_id='PENDING'", (reward["id"],))
+        raise
+    if reward:
+        with db.connect() as con:
+            con.execute("UPDATE promo_rewards SET order_id=? WHERE id=? AND order_id='PENDING'", (order["id"], reward["id"]))
     now_iso = db.iso_now()
     with db.connect() as con:
         con.execute(
             """
-            INSERT INTO payments(id, user_id, plan, plan_id, amount, currency, provider, status, created_at, updated_at)
-            VALUES(?,?,?,?,?,?,?,?,?,?)
+            INSERT INTO payments(id, user_id, plan, plan_id, amount, currency, provider, status, created_at, updated_at, promo_reward_id, discount_paise)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
             """,
-            (order["id"], user_id, plan_id, plan_id, plan.amount_paise, "INR", "razorpay", "CREATED", now_iso, now_iso),
+            (order["id"], user_id, plan_id, plan_id, amount_paise, "INR", "razorpay", "CREATED", now_iso, now_iso,
+             reward["id"] if reward else None, plan.amount_paise - amount_paise),
         )
-    return {"order": order, "key_id": key_id, "plan": plan_id, "amount_paise": plan.amount_paise}
+    return {"order": order, "key_id": key_id, "plan": plan_id, "amount_paise": amount_paise,
+            "regular_amount_paise": plan.amount_paise, "discount_paise": plan.amount_paise - amount_paise,
+            "promo_applied": bool(reward)}
 
 
 def verify_razorpay_payment(user_id: str, order_id: str, payment_id: str, signature: str) -> dict[str, Any]:
@@ -277,14 +393,24 @@ def verify_razorpay_payment(user_id: str, order_id: str, payment_id: str, signat
             sub = get_active_subscription(user_id)
             return {"verified": True, "already_processed": True, "plan": row["plan_id"], "subscription": sub}
         plan_id = row["plan_id"] or row["plan"]
-        expected_amount = config.PLANS[plan_id].amount_paise if plan_id in config.PLANS else row["amount"]
-        if int(row["amount"]) != int(expected_amount):
-            raise HTTPException(400, "Payment amount mismatch.")
+        if int(row["amount"]) <= 0:
+            raise HTTPException(400, "Invalid payment amount.")
+        reward_id = row["promo_reward_id"] if "promo_reward_id" in row.keys() else None
+        if reward_id:
+            reward = con.execute("SELECT * FROM promo_rewards WHERE id=? AND user_id=?", (reward_id, user_id)).fetchone()
+            if not reward or reward["status"] != "issued" or reward["order_id"] != order_id:
+                raise HTTPException(400, "Reward is no longer valid. Create a new order without the reward code.")
         con.execute(
             "UPDATE payments SET status='PAID', payment_id=?, signature=?, updated_at=? WHERE id=?",
             (payment_id, signature, db.iso_now(), order_id),
         )
     sub = activate_subscription(user_id, plan_id, order_id=order_id, payment_id=payment_id)
+    if reward_id:
+        with db.connect() as con:
+            con.execute(
+                "UPDATE promo_rewards SET status='redeemed', redeemed_at=?, redeemed_plan_id=?, order_id=? WHERE id=? AND user_id=? AND status='issued'",
+                (db.iso_now(), plan_id, order_id, reward_id, user_id),
+            )
     return {"verified": True, "already_processed": False, "plan": plan_id, "subscription": sub}
 
 
@@ -328,17 +454,29 @@ def process_razorpay_webhook(raw_body: bytes, signature: str, header_event_id: s
                     (payment_id, db.iso_now(), order_id),
                 )
                 target_user = row["user_id"]
+                reward_id = row["promo_reward_id"] if "promo_reward_id" in row.keys() else None
             else:
+                reward_id = None
                 target_user = ""
                 plan_id = ""
         if target_user and plan_id:
             activate_subscription(target_user, plan_id, order_id=order_id, payment_id=payment_id)
+            if reward_id:
+                with db.connect() as con:
+                    con.execute(
+                        "UPDATE promo_rewards SET status='redeemed', redeemed_at=?, redeemed_plan_id=?, order_id=? WHERE id=? AND user_id=? AND status='issued'",
+                        (db.iso_now(), plan_id, order_id, reward_id, target_user),
+                    )
 
     elif event_type == "payment.failed" and order_id:
         with db.connect() as con:
             con.execute(
                 "UPDATE payments SET status='FAILED', payment_id=?, updated_at=? WHERE id=? AND status='CREATED'",
                 (payment_id, db.iso_now(), order_id),
+            )
+            con.execute(
+                "UPDATE promo_rewards SET order_id=NULL WHERE order_id=? AND status='issued'",
+                (order_id,),
             )
 
     with db.connect() as con:

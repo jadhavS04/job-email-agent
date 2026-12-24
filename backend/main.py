@@ -992,6 +992,11 @@ def billing_history(user: dict[str, Any] = Depends(security.get_current_user)) -
     return billing.get_billing_history(user["id"])
 
 
+@app.get("/api/billing/reward")
+def billing_reward(user: dict[str, Any] = Depends(security.get_current_user)) -> dict[str, Any]:
+    return billing.get_promo_reward(user["id"])
+
+
 @app.post("/api/billing/razorpay/order")
 async def create_razorpay_order(
     request: Request,
@@ -1001,10 +1006,12 @@ async def create_razorpay_order(
     if "application/json" in content_type:
         body = await request.json()
         plan = str(body.get("plan", "")).strip()
+        promo_code = str(body.get("promo_code", "")).strip()
     else:
         form = await request.form()
         plan = str(form.get("plan", "")).strip()
-    return billing.create_razorpay_order(user["id"], plan)
+        promo_code = str(form.get("promo_code", "")).strip()
+    return billing.create_razorpay_order(user["id"], plan, promo_code)
 
 
 @app.post("/api/billing/razorpay/verify")

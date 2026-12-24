@@ -50,9 +50,13 @@ AUTOPILOT_ENABLED=false
 | Plan | Price | Daily Limit | Period Limit | Resumes | AI Model Tier |
 |---|---:|---:|---:|---:|---|
 | Free Starter | ₹0 | 5 | 150 / month | 1 | `GEMINI_FREE_MODEL` |
-| Sprint Pass | ₹49 / 7 days | 15 | 60 / pass | 2 | `GEMINI_PAID_MODEL` |
-| Job Seeker Pass | ₹99 / month | 30 | 400 / month | 3 | `GEMINI_PAID_MODEL` |
-| Pro Career Agent | ₹249 / month | 100 | 1,200 / month | Unlimited | `GEMINI_PAID_MODEL` |
+| Sprint Pass | ₹79 / 7 days (₹49 with earned reward) | 15 | 60 / pass | 2 | `GEMINI_PAID_MODEL` |
+| Job Seeker Pass | ₹149 / month (₹99 with earned reward) | 30 | 400 / month | 3 | `GEMINI_PAID_MODEL` |
+| Pro Career Agent | ₹349 / month (₹249 with earned reward) | 100 | 1,200 / month | Unlimited | `GEMINI_PAID_MODEL` |
+
+## Earned reward
+
+After five successfully completed screenshot-analysis pipelines, each account receives one unique reward code. The code is bound to the account ID, expires after seven days, and can be redeemed once on one paid plan. Failed processing attempts and duplicate screenshot uploads do not count. The password is never used as a reward identifier.
 
 ## Tests
 

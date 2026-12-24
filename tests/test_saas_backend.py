@@ -186,6 +186,12 @@ def test_tenant_isolation_and_file_validation(client, monkeypatch):
     assert job["recruiter_email"] == "careers@acme.example"
     assert job["status"] == "READY_FOR_REVIEW"
     assert "Kubernetes" in job["missing_skills"]
+    # Completed pipeline automatically counts once; re-uploading identical bytes is skipped.
+    reward_progress = client.get("/api/billing/reward", headers=alice_h).json()
+    assert reward_progress["successful_screenshots"] == 1
+    duplicate = client.post("/api/screenshots", headers=alice_h, files=[("files", ("job-copy.png", make_png_bytes(), "image/png"))])
+    assert duplicate.json()["uploaded"] == 0
+    assert client.get("/api/billing/reward", headers=alice_h).json()["successful_screenshots"] == 1
 
 
 def test_needs_review_edit_retry_and_test_send_and_live_send(client, monkeypatch):
@@ -220,6 +226,7 @@ def test_needs_review_edit_retry_and_test_send_and_live_send(client, monkeypatch
     job = client.get(f"/api/jobs/{job_id}", headers=headers).json()
     assert job["status"] == "NEEDS_REVIEW"
     assert job["match_score"] == 100
+    assert client.get("/api/billing/reward", headers=headers).json()["successful_screenshots"] == 1
 
     # User provides recruiter email and saves draft -> READY_FOR_REVIEW
     draft_res = client.put(
@@ -335,6 +342,58 @@ def test_razorpay_order_verify_webhook_idempotency_and_pro_features(client, monk
     with db.connect() as con:
         con.execute("UPDATE subscriptions SET expires_at=? WHERE user_id=? AND status='active'", (past, user_id))
     assert client.get("/api/model", headers=headers).json()["plan"] == "free"
+
+
+def test_account_bound_reward_issued_after_five_successes_and_redeemed_once(client, monkeypatch):
+    alice_h = register_and_headers(client, "Alice", "reward-alice@example.com")
+    bob_h = register_and_headers(client, "Bob", "reward-bob@example.com")
+    alice_id = client.get("/api/auth/me", headers=alice_h).json()["user"]["id"]
+
+    # Simulate five unique completed processing pipelines; duplicate job IDs count once.
+    for idx in range(5):
+        billing.record_successful_processing(alice_id, f"successful-job-{idx}")
+        billing.record_successful_processing(alice_id, f"successful-job-{idx}")
+    reward_response = client.get("/api/billing/reward", headers=alice_h)
+    assert reward_response.status_code == 200
+    reward = reward_response.json()["reward"]
+    assert reward["status"] == "issued"
+    code = reward["code"]
+    assert reward_response.json()["successful_screenshots"] == 5
+
+    # A different account cannot use the code.
+    class FakeOrderAPI:
+        def create(self, payload):
+            return {"id": "order_reward_1", "amount": payload["amount"], "currency": payload["currency"]}
+
+    class FakeRzpClient:
+        def __init__(self, auth):
+            self.order = FakeOrderAPI()
+
+    import razorpay
+    monkeypatch.setattr(razorpay, "Client", FakeRzpClient)
+
+    wrong_account = client.post("/api/billing/razorpay/order", headers=bob_h, json={"plan": "pro", "promo_code": code})
+    assert wrong_account.status_code == 400
+
+    order = client.post("/api/billing/razorpay/order", headers=alice_h, json={"plan": "pro", "promo_code": code})
+    assert order.status_code == 200
+    assert order.json()["amount_paise"] == 24900
+    assert order.json()["discount_paise"] == 10000
+
+    # The code is reserved by this order and cannot create a second discounted order.
+    reuse = client.post("/api/billing/razorpay/order", headers=alice_h, json={"plan": "pro", "promo_code": code})
+    assert reuse.status_code == 400
+
+    payment_id = "pay_reward_1"
+    signature = hmac.new(b"rzp_secret_123", f"order_reward_1|{payment_id}".encode(), hashlib.sha256).hexdigest()
+    verified = client.post(
+        "/api/billing/razorpay/verify",
+        headers=alice_h,
+        json={"razorpay_order_id": "order_reward_1", "razorpay_payment_id": payment_id, "razorpay_signature": signature},
+    )
+    assert verified.status_code == 200
+    assert verified.json()["plan"] == "pro"
+    assert client.get("/api/billing/reward", headers=alice_h).json()["reward"]["status"] == "redeemed"
 
 
 def test_quotas_uncertain_delivery_and_analytics(client, monkeypatch):
