@@ -9,6 +9,30 @@ from typing import Iterator
 
 from . import config
 
+
+class PostgresConnection:
+    """Compatibility adapter for existing qmark-parameterized application SQL."""
+    def __init__(self, raw):
+        self.raw = raw
+
+    def execute(self, query: str, params=()):
+        return self.raw.execute(query.replace("?", "%s"), params or ())
+
+    def executescript(self, script: str):
+        for statement in script.split(";"):
+            if statement.strip():
+                self.execute(statement)
+
+    def commit(self):
+        self.raw.commit()
+
+    def rollback(self):
+        self.raw.rollback()
+
+    def close(self):
+        self.raw.close()
+
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (
     id TEXT PRIMARY KEY,
@@ -245,7 +269,14 @@ def iso_now() -> str:
     return utcnow().isoformat()
 
 
-def _existing_columns(con: sqlite3.Connection, table: str) -> set[str]:
+def _existing_columns(con, table: str) -> set[str]:
+    if isinstance(con, PostgresConnection):
+        rows = con.execute(
+            "SELECT column_name AS name FROM information_schema.columns "
+            "WHERE table_schema=current_schema() AND table_name=?",
+            (table,),
+        ).fetchall()
+        return {row["name"] for row in rows}
     return {row["name"] for row in con.execute(f"PRAGMA table_info({table})").fetchall()}
 
 
@@ -255,7 +286,23 @@ def _ensure_column(con: sqlite3.Connection, table: str, column: str, definition:
 
 
 @contextmanager
-def connect(db_path: Path | None = None) -> Iterator[sqlite3.Connection]:
+def connect(db_path: Path | None = None):
+    # An explicit path always selects SQLite (tests and migration source only).
+    if db_path is None and config.get_db_backend() == "postgres":
+        import psycopg
+        from psycopg.rows import dict_row
+        raw = psycopg.connect(config.get_database_url(), row_factory=dict_row, connect_timeout=15)
+        con = PostgresConnection(raw)
+        try:
+            yield con
+            con.commit()
+        except Exception:
+            con.rollback()
+            raise
+        finally:
+            con.close()
+        return
+
     path = db_path or config.get_db_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     with closing(sqlite3.connect(path, timeout=30.0, check_same_thread=False)) as con:
@@ -272,7 +319,8 @@ def connect(db_path: Path | None = None) -> Iterator[sqlite3.Connection]:
 
 def init_db(db_path: Path | None = None) -> None:
     with connect(db_path) as con:
-        con.executescript(SCHEMA)
+        schema = SCHEMA.replace('INTEGER PRIMARY KEY AUTOINCREMENT', 'BIGSERIAL PRIMARY KEY') if isinstance(con, PostgresConnection) else SCHEMA
+        con.executescript(schema)
         # Non-destructive column upgrades for pre-existing local SQLite databases
         _ensure_column(con, "jobs", "user_id", "TEXT NOT NULL DEFAULT ''")
         _ensure_column(con, "jobs", "required_skills", "TEXT NOT NULL DEFAULT '[]'")
