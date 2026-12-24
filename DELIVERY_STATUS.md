@@ -10,7 +10,10 @@
 - Configurable subscription tiers (`free`, `sprint`, `job_seeker`, `pro`), backend quota enforcement, Razorpay Checkout UI, signature verification, and idempotent webhooks
 - Automated offline SaaS test suite (`tests/test_saas_backend.py`)
 
+## Production infrastructure status
+- Supabase PostgreSQL and private Supabase Storage adapters are included. Supabase project provisioning, secrets, data migration, backup policy and live smoke tests remain deployment tasks.
+- Local SQLite/disk storage remains supported for development and rollback.
+
 ## Before public production deployment
-- Provision PostgreSQL and private object storage (S3/GCS) instead of local SQLite/disk storage
 - Configure production HTTPS domain, `SECRET_KEY`, Google OAuth verification, and Razorpay live keys + webhook URL
 - Keep `DRY_RUN=true` and `AUTOPILOT_ENABLED=false` during development/testing

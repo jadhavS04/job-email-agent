@@ -12,7 +12,7 @@ from typing import Any
 
 from fastapi import HTTPException
 
-from . import ai_router, billing, config, db, security
+from . import ai_router, billing, config, db, security, storage
 
 GMAIL_SCOPES = ["https://www.googleapis.com/auth/gmail.send"]
 
@@ -360,10 +360,13 @@ def send_approved_job(
         msg.set_content(row["email_body"])
         attached_filename = None
         if resume_row:
-            rpath = Path(resume_row["storage_path"])
-            if rpath.exists():
+            try:
+                resume_bytes = storage.read_file(resume_row["storage_path"])
+            except FileNotFoundError:
+                resume_bytes = None
+            if resume_bytes is not None:
                 msg.add_attachment(
-                    rpath.read_bytes(),
+                    resume_bytes,
                     maintype="application",
                     subtype="pdf",
                     filename=resume_row["filename"],

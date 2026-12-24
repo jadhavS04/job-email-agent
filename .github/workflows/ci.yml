@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, feature/account-bound-promo-rewards]
+    branches: [main, feature/account-bound-promo-rewards, feature/supabase-postgres-object-storage]
   pull_request:
     branches: [main]
 
