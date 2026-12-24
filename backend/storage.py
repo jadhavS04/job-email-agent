@@ -8,6 +8,16 @@ from . import config
 def backend() -> str:
     return os.getenv("STORAGE_BACKEND", "local").strip().lower()
 
+def validate_configuration() -> None:
+    if backend() == "supabase":
+        if not os.getenv("SUPABASE_URL", "").strip() or not os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip():
+            raise RuntimeError("Supabase Storage requires SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY.")
+    elif backend() != "local":
+        raise RuntimeError("STORAGE_BACKEND must be local or supabase.")
+    if config.get_app_env() == "production" and backend() != "supabase":
+        raise RuntimeError("Production requires STORAGE_BACKEND=supabase.")
+
+
 def bucket_name() -> str:
     return os.getenv("SUPABASE_STORAGE_BUCKET", "job-email-private").strip()
 
