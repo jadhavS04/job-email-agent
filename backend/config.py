@@ -112,6 +112,8 @@ class PlanConfig:
     branding_footer: bool
     model_tier: str
     match_detail: str
+    promo_price_inr: int = 0
+    promo_amount_paise: int = 0
 
 
 PLANS: dict[str, PlanConfig] = {
@@ -137,9 +139,9 @@ PLANS: dict[str, PlanConfig] = {
     "sprint": PlanConfig(
         id="sprint",
         name="Sprint Pass",
-        price_inr=49,
-        amount_paise=4900,
-        billing_label="₹49 / 7 days",
+        price_inr=79,
+        amount_paise=7900,
+        billing_label="₹79 / 7 days",
         duration_days=7,
         daily_email_limit=15,
         total_email_limit=60,
@@ -152,13 +154,15 @@ PLANS: dict[str, PlanConfig] = {
         branding_footer=False,
         model_tier="paid",
         match_detail="full",
+        promo_price_inr=49,
+        promo_amount_paise=4900,
     ),
     "job_seeker": PlanConfig(
         id="job_seeker",
         name="Job Seeker Pass",
-        price_inr=99,
-        amount_paise=9900,
-        billing_label="₹99 / month",
+        price_inr=149,
+        amount_paise=14900,
+        billing_label="₹149 / month",
         duration_days=30,
         daily_email_limit=30,
         total_email_limit=400,
@@ -171,13 +175,15 @@ PLANS: dict[str, PlanConfig] = {
         branding_footer=False,
         model_tier="paid",
         match_detail="skills",
+        promo_price_inr=99,
+        promo_amount_paise=9900,
     ),
     "pro": PlanConfig(
         id="pro",
         name="Pro Career Agent",
-        price_inr=249,
-        amount_paise=24900,
-        billing_label="₹249 / month",
+        price_inr=349,
+        amount_paise=34900,
+        billing_label="₹349 / month",
         duration_days=30,
         daily_email_limit=100,
         total_email_limit=1200,
@@ -190,6 +196,8 @@ PLANS: dict[str, PlanConfig] = {
         branding_footer=False,
         model_tier="paid",
         match_detail="keyword_gap",
+        promo_price_inr=249,
+        promo_amount_paise=24900,
     ),
 }
 
@@ -214,6 +222,8 @@ def serialize_plans() -> dict[str, dict[str, Any]]:
             "branding_footer": p.branding_footer,
             "model_tier": p.model_tier,
             "match_detail": p.match_detail,
+            "promo_price_inr": p.promo_price_inr,
+            "promo_amount_paise": p.promo_amount_paise,
         }
         for pid, p in PLANS.items()
     }
