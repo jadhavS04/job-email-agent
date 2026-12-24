@@ -186,6 +186,12 @@ def test_tenant_isolation_and_file_validation(client, monkeypatch):
     assert job["recruiter_email"] == "careers@acme.example"
     assert job["status"] == "READY_FOR_REVIEW"
     assert "Kubernetes" in job["missing_skills"]
+    # Completed pipeline automatically counts once; re-uploading identical bytes is skipped.
+    reward_progress = client.get("/api/billing/reward", headers=alice_h).json()
+    assert reward_progress["successful_screenshots"] == 1
+    duplicate = client.post("/api/screenshots", headers=alice_h, files=[("files", ("job-copy.png", make_png_bytes(), "image/png"))])
+    assert duplicate.json()["uploaded"] == 0
+    assert client.get("/api/billing/reward", headers=alice_h).json()["successful_screenshots"] == 1
 
 
 def test_needs_review_edit_retry_and_test_send_and_live_send(client, monkeypatch):
@@ -220,6 +226,7 @@ def test_needs_review_edit_retry_and_test_send_and_live_send(client, monkeypatch
     job = client.get(f"/api/jobs/{job_id}", headers=headers).json()
     assert job["status"] == "NEEDS_REVIEW"
     assert job["match_score"] == 100
+    assert client.get("/api/billing/reward", headers=headers).json()["successful_screenshots"] == 1
 
     # User provides recruiter email and saves draft -> READY_FOR_REVIEW
     draft_res = client.put(
