@@ -7,7 +7,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from . import billing, config, db
+from . import billing, config, db, storage
 
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 EMAIL_FIND_RE = re.compile(
@@ -228,7 +228,7 @@ Never guess or invent an email. Return an empty string if none is visible.
 Preserve experience and fresher eligibility requirements in description.
 Use an empty array for required_skills if none are visible.
 """
-    image_part = types.Part.from_bytes(data=image_path.read_bytes(), mime_type=mime)
+    image_part = types.Part.from_bytes(data=storage.read_file(str(image_path)), mime_type=mime)
     return _generate_with_router(user_id, job_id, "extract", plan_id, [image_part, prompt])
 
 
