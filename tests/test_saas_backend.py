@@ -661,6 +661,7 @@ def test_readiness_legal_pages_storage_s3_and_refund_reconcile(client, monkeypat
     sb_store = {}
 
     def fake_sb_req(method, url, key, body=None, headers=None):
+        assert "/rest/v1" not in url
         if method == "POST":
             sb_store[url.split("/object/", 1)[1]] = body
             return b"{}"
@@ -677,7 +678,7 @@ def test_readiness_legal_pages_storage_s3_and_refund_reconcile(client, monkeypat
         return b""
 
     monkeypatch.setenv("STORAGE_BACKEND", "supabase")
-    monkeypatch.setenv("SUPABASE_URL", "https://demo-proj.supabase.co")
+    monkeypatch.setenv("SUPABASE_URL", "https://demo-proj.supabase.co/rest/v1")
     monkeypatch.setenv("SUPABASE_SERVICE_ROLE_KEY", "sb-service-key")
     monkeypatch.setenv("SUPABASE_STORAGE_BUCKET", "apliora-private")
     assert storage.is_configured() is True

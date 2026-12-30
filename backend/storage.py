@@ -33,11 +33,13 @@ def _s3_bucket() -> str:
 
 
 def _supabase_settings() -> tuple[str, str, str]:
-    url = os.getenv("SUPABASE_URL", "").strip().rstrip("/")
+    raw_url = os.getenv("SUPABASE_URL", "").strip().rstrip("/")
     key = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip()
     bucket = (os.getenv("SUPABASE_STORAGE_BUCKET", "apliora-private").strip() or "apliora-private")
-    if not url or not key:
+    if not raw_url or not key:
         raise RuntimeError("SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY must be configured when STORAGE_BACKEND=supabase.")
+    parsed = urllib.parse.urlsplit(raw_url)
+    url = f"{parsed.scheme}://{parsed.netloc}" if (parsed.scheme and parsed.netloc) else raw_url
     return url, key, bucket
 
 
