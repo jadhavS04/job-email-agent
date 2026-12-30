@@ -25,7 +25,13 @@ services:
       - key: FREE_MONTHLY_AI_CREDITS
         value: "20"
       - key: STORAGE_BACKEND
-        value: s3
+        value: supabase
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: SUPABASE_STORAGE_BUCKET
+        value: apliora-private
       - key: S3_REGION
         value: auto
       - key: S3_BUCKET

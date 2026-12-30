@@ -656,6 +656,38 @@ def test_readiness_legal_pages_storage_s3_and_refund_reconcile(client, monkeypat
     assert storage.read_bytes(ref) == b"%PDF-1.4 test"
     storage.delete_object(ref)
     assert s3_store == {}
+
+    # Supabase private storage backend abstraction check with mocked HTTP helper
+    sb_store = {}
+
+    def fake_sb_req(method, url, key, body=None, headers=None):
+        if method == "POST":
+            sb_store[url.split("/object/", 1)[1]] = body
+            return b"{}"
+        if method == "GET":
+            path_part = url.split("/object/authenticated/", 1)[1]
+            if path_part not in sb_store:
+                raise FileNotFoundError("not found")
+            return sb_store[path_part]
+        if method == "DELETE":
+            bucket = url.split("/object/", 1)[1]
+            for prefix in json.loads(body.decode())["prefixes"]:
+                sb_store.pop(f"{bucket}/{prefix}", None)
+            return b"{}"
+        return b""
+
+    monkeypatch.setenv("STORAGE_BACKEND", "supabase")
+    monkeypatch.setenv("SUPABASE_URL", "https://demo-proj.supabase.co")
+    monkeypatch.setenv("SUPABASE_SERVICE_ROLE_KEY", "sb-service-key")
+    monkeypatch.setenv("SUPABASE_STORAGE_BUCKET", "apliora-private")
+    assert storage.is_configured() is True
+    monkeypatch.setattr(storage, "_supabase_request", fake_sb_req)
+    sb_ref = storage.save_bytes("uploads", "u1", "shot.png", b"png-bytes", "image/png")
+    assert sb_ref == "supabase://apliora-private/uploads/u1/shot.png"
+    assert storage.read_bytes(sb_ref) == b"png-bytes"
+    storage.delete_object(sb_ref)
+    assert sb_store == {}
+
     monkeypatch.setenv("STORAGE_BACKEND", "local")
 
     # Refund webhook & reconcile endpoint check

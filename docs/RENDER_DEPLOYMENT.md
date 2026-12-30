@@ -3,7 +3,7 @@
 - **Frontend (`https://apliora.agenticdatalabs.in`)**: Cloudflare Pages (₹0, global CDN, auto-HTTPS)
 - **Backend (`apliora-api`)**: Render Free Web Service (Docker, `render.yaml`, `plan: free`, `healthCheckPath: /api/ready`)
 - **Database (`PostgreSQL`)**: Neon (`neon.tech`) or Supabase free managed PostgreSQL (`DATABASE_URL`)
-- **File Storage (`Resumes & Screenshots`)**: Cloudflare R2 (`STORAGE_BACKEND=s3`, 10 GB free)
+- **File Storage (`Resumes & Screenshots`)**: Supabase Private Storage (`STORAGE_BACKEND=supabase`, 1 GB free, no credit card) or Cloudflare R2 (`STORAGE_BACKEND=s3`)
 
 ---
 
@@ -11,14 +11,13 @@
 1. Sign in to https://neon.tech with GitHub and create a project `apliora`.
 2. Copy the PostgreSQL connection string (`postgresql://...?sslmode=require`) for `DATABASE_URL`.
 
-## 2. Create Free File Storage (Cloudflare R2)
-1. In **Cloudflare Dashboard → R2 Object Storage**, create bucket `apliora-storage`.
-2. Create an R2 API token with **Object Read & Write** for `apliora-storage`.
-3. Note:
-   - `S3_BUCKET=apliora-storage`
-   - `S3_ENDPOINT_URL=https://<YOUR_CLOUDFLARE_ACCOUNT_ID>.r2.cloudflarestorage.com`
-   - `S3_REGION=auto`
-   - `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`
+## 2. Create Free Private File Storage (Supabase Storage — No Credit Card)
+1. Sign in to https://supabase.com/dashboard with GitHub and create a project (1 GB free storage, no card required).
+2. Open **Storage → New bucket** → name it `apliora-private` and keep **Public bucket OFF** (private).
+3. Open **Project Settings → API** and copy:
+   - `SUPABASE_URL` (Project URL)
+   - `SUPABASE_SERVICE_ROLE_KEY` (`service_role` secret key — server-only!)
+   - Set `STORAGE_BACKEND=supabase` and `SUPABASE_STORAGE_BUCKET=apliora-private` in Render.
 
 ## 3. Deploy Free Backend on Render (`render.yaml`)
 1. Sign in to https://dashboard.render.com with GitHub → **New + → Blueprint**.
