@@ -602,9 +602,24 @@ def test_readiness_legal_pages_storage_s3_and_refund_reconcile(client, monkeypat
     assert ready.status_code == 200
     assert ready.json()["database"] == "ok"
     assert ready.json()["dialect"] == "sqlite"
+    assert ready.json()["storage_configured"] is True
     assert ready.headers["X-Content-Type-Options"] == "nosniff"
     assert "X-Request-Id" in ready.headers
     assert main._client_ip(type("Req", (), {"headers": {"X-Forwarded-For": "203.0.113.9, 10.0.0.1"}, "client": None})()) == "203.0.113.9"
+
+    # Missing S3 keys must return 503 with CORS headers (not a CORS-stripped 500 -> 'Failed to fetch') and not consume AI credits
+    err_headers = register_and_headers(client, "StorageUser", "storage-err@example.com")
+    monkeypatch.setenv("STORAGE_BACKEND", "s3")
+    monkeypatch.delenv("S3_BUCKET", raising=False)
+    s3_fail = client.post(
+        "/api/screenshots",
+        headers={**err_headers, "Origin": "https://apliora.agenticdatalabs.in"},
+        files=[("files", ("fail.png", make_png_bytes((22, 33, 44)), "image/png"))],
+    )
+    assert s3_fail.status_code == 503
+    assert s3_fail.headers.get("access-control-allow-origin") == "https://apliora.agenticdatalabs.in"
+    assert client.get("/api/usage", headers=err_headers).json()["daily_ai_used"] == 0
+    monkeypatch.setenv("STORAGE_BACKEND", "local")
 
     # Legal pages for Google OAuth / Razorpay onboarding
     assert client.get("/privacy").status_code == 200

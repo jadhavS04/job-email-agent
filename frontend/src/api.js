@@ -23,11 +23,16 @@ async function call(path, options = {}) {
     headers.set("Authorization", `Bearer ${token}`);
   }
   const url = resolveApiUrl(`/api${path.startsWith("/") ? path : `/${path}`}`);
-  const res = await fetch(url, {
-    ...options,
-    headers,
-    credentials: "include",
-  });
+  let res;
+  try {
+    res = await fetch(url, {
+      ...options,
+      headers,
+      credentials: "include",
+    });
+  } catch {
+    throw new Error("Unable to reach the Apliora API right now (server may be waking up or storage returned an error). Wait 15 seconds and retry.");
+  }
   if (!res.ok) {
     let detail = res.statusText || "Request failed";
     try {

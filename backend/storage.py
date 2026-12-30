@@ -28,6 +28,15 @@ def _s3_bucket() -> str:
     return bucket
 
 
+def is_configured() -> bool:
+    if config.get_storage_backend() != "s3":
+        return True
+    return all(
+        os.getenv(k, "").strip()
+        for k in ("S3_BUCKET", "S3_ENDPOINT_URL", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY")
+    )
+
+
 def save_bytes(category: str, user_id: str, filename: str, data: bytes, content_type: str = "application/octet-stream") -> str:
     backend = config.get_storage_backend()
     if backend == "s3":

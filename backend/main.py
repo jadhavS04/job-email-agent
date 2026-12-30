@@ -18,7 +18,7 @@ from typing import Any
 
 from fastapi import BackgroundTasks, Depends, FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import HTMLResponse, RedirectResponse, StreamingResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -35,15 +35,7 @@ async def lifespan(_: FastAPI):
     yield
 
 
-app = FastAPI(title="Apliora — Agentic Data Labs", version="2.1.0", lifespan=lifespan)
-
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=config.get_cors_origins(),
-    allow_credentials=True,
-    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-    allow_headers=["Authorization", "Content-Type"],
-)
+app = FastAPI(title="Apliora AI — Agentic Data Labs", version="2.1.0", lifespan=lifespan)
 
 
 @app.middleware("http")
@@ -55,7 +47,7 @@ async def observability_and_security_headers(request: Request, call_next):
     except Exception:
         duration_ms = round((time.perf_counter() - start) * 1000, 2)
         logger.exception(json.dumps({"event": "request_error", "request_id": request_id, "method": request.method, "path": request.url.path, "duration_ms": duration_ms}))
-        raise
+        response = JSONResponse(status_code=500, content={"detail": "Internal server error."})
     duration_ms = round((time.perf_counter() - start) * 1000, 2)
     response.headers["X-Request-Id"] = request_id
     response.headers["X-Content-Type-Options"] = "nosniff"
@@ -64,6 +56,16 @@ async def observability_and_security_headers(request: Request, call_next):
     if not request.url.path.startswith("/assets"):
         logger.info(json.dumps({"event": "http_request", "request_id": request_id, "method": request.method, "path": request.url.path, "status": response.status_code, "duration_ms": duration_ms}))
     return response
+
+
+# Register CORSMiddleware last so it is outermost and attaches CORS headers even on error responses.
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=config.get_cors_origins(),
+    allow_credentials=True,
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type"],
+)
 
 
 # ---------- Pydantic schemas ----------
@@ -220,6 +222,7 @@ def readiness() -> dict[str, Any]:
         "database": db_status["database"],
         "dialect": db_status["dialect"],
         "storage": config.get_storage_backend(),
+        "storage_configured": storage.is_configured(),
         "env": config.get_app_env(),
         "dry_run": config.is_dry_run(),
         "autopilot_enabled": config.is_autopilot_enabled(),
@@ -431,7 +434,11 @@ async def upload_resume(
     safe_name = Path(file.filename or "resume.pdf").name
     if not safe_name.lower().endswith(".pdf"):
         safe_name = f"{safe_name}.pdf"
-    storage_ref = storage.save_bytes("resumes", user["id"], f"{resume_id}.pdf", content, "application/pdf")
+    try:
+        storage_ref = storage.save_bytes("resumes", user["id"], f"{resume_id}.pdf", content, "application/pdf")
+    except Exception as exc:
+        logger.exception("Resume storage upload failed")
+        raise HTTPException(503, f"File storage error: {str(exc)[:240]}") from exc
 
     now_iso = db.iso_now()
     with db.connect() as con:
@@ -604,13 +611,12 @@ async def upload_screenshots(
             continue
 
         target_job_id = existing["id"] if (existing and existing["status"] in {"FAILED", "SKIPPED"}) else str(uuid.uuid4())
-        try:
-            billing.reserve_ai_credit(user["id"], target_job_id, reason="extract")
-        except HTTPException as exc:
-            skipped.append({"filename": file.filename, "reason": exc.detail})
-            continue
-
         if existing and existing["status"] in {"FAILED", "SKIPPED"}:
+            try:
+                billing.reserve_ai_credit(user["id"], target_job_id, reason="extract")
+            except HTTPException as exc:
+                skipped.append({"filename": file.filename, "reason": exc.detail})
+                continue
             # Reuse existing job record instead of creating a duplicate row on retry
             now_iso = db.iso_now()
             with db.connect() as con:
@@ -620,8 +626,20 @@ async def upload_screenshots(
             background.add_task(ai_router.process_job_pipeline, target_job_id, user["id"], resume_id, selected_tone)
             continue
 
+        try:
+            storage_ref = storage.save_bytes("uploads", user["id"], f"{target_job_id}{ext}", content, mime)
+        except Exception as exc:
+            logger.exception("Screenshot storage upload failed")
+            raise HTTPException(503, f"File storage error: {str(exc)[:240]}") from exc
+
+        try:
+            billing.reserve_ai_credit(user["id"], target_job_id, reason="extract")
+        except HTTPException as exc:
+            storage.delete_object(storage_ref)
+            skipped.append({"filename": file.filename, "reason": exc.detail})
+            continue
+
         app_id = str(uuid.uuid4())
-        storage_ref = storage.save_bytes("uploads", user["id"], f"{target_job_id}{ext}", content, mime)
         now_iso = db.iso_now()
 
         with db.connect() as con:
