@@ -458,25 +458,30 @@ def verify_razorpay_payment(user_id: str, order_id: str, payment_id: str, signat
     if not hmac.compare_digest(expected, signature):
         raise HTTPException(400, "Payment signature verification failed.")
 
+    already_paid_plan = None
     with db.connect() as con:
+        db.begin_immediate(con, f"pay:{order_id}")
         row = con.execute("SELECT * FROM payments WHERE id=? AND user_id=?", (order_id, user_id)).fetchone()
         if not row:
             raise HTTPException(404, "Order not found for this user.")
         if row["status"] == "PAID":
-            sub = get_active_subscription(user_id)
-            return {"verified": True, "already_processed": True, "plan": row["plan_id"], "subscription": sub}
-        plan_id = row["plan_id"] or row["plan"]
-        if int(row["amount"]) <= 0:
-            raise HTTPException(400, "Invalid payment amount.")
-        reward_id = row["promo_reward_id"] if "promo_reward_id" in row.keys() else None
-        if reward_id:
-            reward = con.execute("SELECT * FROM promo_rewards WHERE id=? AND user_id=?", (reward_id, user_id)).fetchone()
-            if not reward or reward["status"] != "issued" or reward["order_id"] != order_id:
-                raise HTTPException(400, "Reward is no longer valid. Create a new order without the reward code.")
-        con.execute(
-            "UPDATE payments SET status='PAID', payment_id=?, signature=?, updated_at=? WHERE id=?",
-            (payment_id, signature, db.iso_now(), order_id),
-        )
+            already_paid_plan = row["plan_id"]
+        else:
+            plan_id = row["plan_id"] or row["plan"]
+            if int(row["amount"]) <= 0:
+                raise HTTPException(400, "Invalid payment amount.")
+            reward_id = row["promo_reward_id"] if "promo_reward_id" in row.keys() else None
+            if reward_id:
+                reward = con.execute("SELECT * FROM promo_rewards WHERE id=? AND user_id=?", (reward_id, user_id)).fetchone()
+                if not reward or reward["status"] != "issued" or reward["order_id"] != order_id:
+                    raise HTTPException(400, "Reward is no longer valid. Create a new order without the reward code.")
+            con.execute(
+                "UPDATE payments SET status='PAID', payment_id=?, signature=?, updated_at=? WHERE id=?",
+                (payment_id, signature, db.iso_now(), order_id),
+            )
+    if already_paid_plan is not None:
+        sub = get_active_subscription(user_id)
+        return {"verified": True, "already_processed": True, "plan": already_paid_plan, "subscription": sub}
     sub = activate_subscription(user_id, plan_id, order_id=order_id, payment_id=payment_id)
     if reward_id:
         with db.connect() as con:
@@ -516,6 +521,7 @@ def process_razorpay_webhook(raw_body: bytes, signature: str, header_event_id: s
 
     if event_type in {"payment.captured", "order.paid"} and order_id:
         with db.connect() as con:
+            db.begin_immediate(con, f"pay:{order_id}")
             row = con.execute("SELECT * FROM payments WHERE id=?", (order_id,)).fetchone()
             if row and row["status"] != "PAID":
                 plan_id = row["plan_id"] or row["plan"]

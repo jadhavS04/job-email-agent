@@ -891,7 +891,13 @@ export function BillingView({ plans, usage, history, onRefresh, notify }) {
             notify(`Payment verified! Active plan: ${verified.plan}.`, "success");
             await onRefresh();
           } catch (err) {
-            notify(err.message, "error");
+            try {
+              await api.reconcileBilling();
+              await onRefresh();
+              notify("Payment confirmed and plan updated.", "success");
+            } catch {
+              notify(err.message, "error");
+            }
           }
         },
       });
