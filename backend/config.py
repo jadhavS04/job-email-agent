@@ -75,6 +75,7 @@ def get_db_path() -> Path:
 def get_cors_origins() -> list[str]:
     defaults = [
         "https://apliora.agenticdatalabs.in",
+        "https://agenticdatalabs.in",
         "http://127.0.0.1:8000",
         "http://localhost:8000",
         "http://127.0.0.1:5173",
@@ -82,9 +83,9 @@ def get_cors_origins() -> list[str]:
     ]
     raw = os.getenv("CORS_ORIGINS", "").strip()
     origins = [o.strip().rstrip("/") for o in raw.split(",") if o.strip()] if raw else list(defaults)
-    base = os.getenv("APP_BASE_URL", "").strip().rstrip("/")
-    if base and base not in origins:
-        origins.append(base)
+    for required in ("https://agenticdatalabs.in", os.getenv("APP_BASE_URL", "").strip().rstrip("/")):
+        if required and required not in origins:
+            origins.append(required)
     return origins
 
 
